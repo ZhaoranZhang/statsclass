@@ -105,7 +105,7 @@ function runSW() {
     const result = shapiroWilk(lin(dat.x, dat.y).res);
     const pText = result.p < .001 ? 'p < .001' : 'p = ' + result.p.toFixed(3).replace(/^0\./, '.');
     const interpretation = result.p < .05 ? 'p < .05：残差显著偏离正态分布。' : 'p ≥ .05：残差未显著偏离正态分布。';
-    $('swResult').innerHTML = `<div class="sw-numbers">W = <b>${result.W.toFixed(4)}</b>　${pText}　(n = ${dat.x.length})</div><div class="sw-formula">W = (Σ aᵢ e₍ᵢ₎)² / Σ(eᵢ − ē)²</div><div class="sw-interpret">W 越接近 1，越符合正态分布。${interpretation}不显著并不证明正态；n 很大时，很小的偏离也会显著，所以先看图。</div>`;
+    $('swResult').innerHTML = `<div class="sw-numbers">W = <b>${result.W.toFixed(4)}</b>　${pText}　(n = ${dat.x.length})</div><div class="sw-formula">W = (Σ aᵢ e₍ᵢ₎)² / Σ(eᵢ − ē)²</div><div class="sw-interpret">W 越接近 1，越符合正态分布。${interpretation}</div>`;
     $('swResult').classList.remove('invisible');
 }
 $('runSW').addEventListener('click', runSW);

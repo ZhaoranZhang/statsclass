@@ -11,7 +11,7 @@
 <header>
   <p class="back"><a href="../index.html">← 返回首页</a></p>
   <h1>多元线性回归与偏相关</h1>
-  <p>另一批样本：mood_sleep.csv，120 名大学生。相关和一元回归是 80 人的另一份数据，同一对变量的 r 不一样。</p>
+  <p>数据：课堂数据 mood_sleep.csv（120 名大学生）</p>
 </header>
 <nav id="nav" role="tablist">
   <button data-s="s1" class="on" role="tab" aria-selected="true">1 偏相关</button>
@@ -33,7 +33,7 @@
     <div class="slider"><span class="lab">手机使用 → 睡眠问题（第三变量）</span><input type="range" id="s1a" min="0" max="0.9" step="0.05" value="0.5"><output id="s1aV"></output></div>
     <div class="slider"><span class="lab">手机使用 → 抑郁（直接作用）</span><input type="range" id="s1c" min="-0.4" max="0.4" step="0.05" value="0"><output id="s1cV"></output></div>
     <div class="slider"><span class="lab">换一批被试（随机种子）</span><input type="range" id="s1seed" min="1" max="50" step="1" value="1"><output id="s1seedV"></output></div>
-    <div class="note">模拟 120 名被试；睡眠问题对抑郁的作用固定。模拟时只控制睡眠一个变量。偏相关分不出混淆和中介：两种情况下，控制第三变量后相关都会改变。</div>
+    <div class="note">模拟 120 名被试；睡眠问题对抑郁的作用固定。模拟时只控制睡眠一个变量。</div>
   </div>
   <div class="row">
     <div class="grow"><div class="row">
