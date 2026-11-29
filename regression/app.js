@@ -18,6 +18,7 @@ function updateMain() {
     band: $('fitBand').checked,
     pi: $('fitPI').checked,
     mean: $('fitMean').checked,
+    lockY: true,
   });
 
   const p = pt(model.t, model.n - 2);
@@ -70,9 +71,9 @@ function updatePred() {
     const observed = `<div class="predObserved"><div class="nearTitle">${snapped ? '已吸附至真实 X' : '附近的真实观测'}</div><div class="nearData">${nearest.map(i => `<div>被试 ${i + 1}：X = <b>${f(dat.x[i], 1)}</b>，Y = <b>${f(dat.y[i], 1)}</b>，e = <b>${f(dat.y[i] - (d.a + d.b * dat.x[i]), 2)}</b></div>`).join('')}</div></div>`;
     $('predictOut').innerHTML = `预测 Ŷ = <span style="color:${PURPLE}">${f(yhat, 2)}</span>${observed}`;
     $('predEq').textContent = `ŷ = ${f(d.a)} ${d.b < 0 ? '−' : '+'} ${f(Math.abs(d.b))}X`;
-    drawScatter('predPlot', dat, { pred: xv, snapIndices, nearIndices: nearest });
+    drawScatter('predPlot', dat, { pred: xv, snapIndices, nearIndices: nearest, lockY: true });
 }
-function updateResidual() { const dat = realData(), d = lin(dat.x, dat.y); selected = Math.min(selected, d.n - 1); drawScatter('resPlot', dat, { resid: true, all: $('allResid').checked, clickable: true }); let yh = d.a + d.b * dat.x[selected]; $('resInfo').innerHTML = `被试 ${selected + 1}<br>X = <b>${f(dat.x[selected], 2)}</b><br>Y = <b>${f(dat.y[selected], 2)}</b><br>预测 Ŷ = <b>${f(yh, 2)}</b><br>残差 e = <b>${f(d.res[selected], 2)}</b>`; $('sseStats').innerHTML = `SSE = Σe² = <b>${f(d.sse, 2)}</b><br>MSE = <b>${f(d.mse, 2)}</b>`; }
+function updateResidual() { const dat = realData(), d = lin(dat.x, dat.y); selected = Math.min(selected, d.n - 1); drawScatter('resPlot', dat, { resid: true, all: $('allResid').checked, clickable: true, lockY: true }); let yh = d.a + d.b * dat.x[selected]; $('resInfo').innerHTML = `被试 ${selected + 1}<br>X = <b>${f(dat.x[selected], 2)}</b><br>Y = <b>${f(dat.y[selected], 2)}</b><br>预测 Ŷ = <b>${f(yh, 2)}</b><br>残差 e = <b>${f(d.res[selected], 2)}</b>`; $('sseStats').innerHTML = `SSE = Σe² = <b>${f(d.sse, 2)}</b><br>MSE = <b>${f(d.mse, 2)}</b>`; }
 // ④ Diagnostics: changing data invalidates the previously run SW test.
 function updateDiag() {
   const kind = $('diagKind').value;
