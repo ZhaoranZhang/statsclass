@@ -2,24 +2,40 @@
 // Chart functions accept data/options and render into a named container.
 function ticks(a, b) { let dif = b - a || 1, s = dif / 5, m = 10 ** Math.floor(Math.log10(s)), step = [1, 2, 2.5, 5, 10].map(v => v * m).find(v => dif / v <= 6) || m * 10; let out = []; for (let v = Math.ceil(a / step) * step; v <= b + step * .001; v += step)
     out.push(+v.toFixed(8)); return out; }
-function svgBase(x, y, labels, opts = {}) { const W = 870, H = 510, m = { l: 83, r: 27, t: 28, b: 65 }; let xmin = Math.min(...x), xmax = Math.max(...x), ymin = Math.min(...y), ymax = Math.max(...y); let xp = (xmax - xmin || 1) * .13, yp = (ymax - ymin || 1) * .15; xmin -= xp; xmax += xp; ymin -= yp; ymax += yp; if (opts.zero) {
+function svgBase(x, y, labels, opts = {}) { const W = 870, H = 510, m = isNarrow() ? { l: 148, r: 36, t: 46, b: 118 } : { l: 83, r: 27, t: 28, b: 65 }; const tickFs = chartFont(17, W), labFs = chartFont(20, W); let xmin = Math.min(...x), xmax = Math.max(...x), ymin = Math.min(...y), ymax = Math.max(...y); let xp = (xmax - xmin || 1) * .13, yp = (ymax - ymin || 1) * .15; xmin -= xp; xmax += xp; ymin -= yp; ymax += yp; if (opts.zero) {
     ymin = Math.min(ymin, 0);
     ymax = Math.max(ymax, 0);
-} ; const X = v => m.l + (v - xmin) / (xmax - xmin) * (W - m.l - m.r), Y = v => H - m.b - (v - ymin) / (ymax - ymin) * (H - m.t - m.b); let s = `<svg viewBox="0 0 ${W} ${H}">`; for (let q of ticks(xmin, xmax))
-    s += `<text x="${X(q)}" y="${H - 30}" text-anchor="middle" font-size="17" fill="#555">${+q.toFixed(2)}</text><line x1="${X(q)}" y1="${H - m.b}" x2="${X(q)}" y2="${H - m.b + 6}" stroke="#555"/>`; for (let q of ticks(ymin, ymax))
-    s += `<text x="${m.l - 9}" y="${Y(q) + 5}" text-anchor="end" font-size="17" fill="#555">${+q.toFixed(2)}</text><line x1="${m.l - 6}" y1="${Y(q)}" x2="${m.l}" y2="${Y(q)}" stroke="#555"/>`; s += `<path d="M${m.l},${m.t}V${H - m.b}H${W - m.r}" fill="none" stroke="#333" stroke-width="1.5"/><text x="${(m.l + W - m.r) / 2}" y="${H - 8}" text-anchor="middle" font-size="20">${labels[0]}</text><text transform="translate(24 ${(m.t + H - m.b) / 2}) rotate(-90)" text-anchor="middle" font-size="20">${labels[1]}</text>`; return { s, X, Y, W, H, m, xmin, xmax, ymin, ymax }; }
+} ; const X = v => m.l + (v - xmin) / (xmax - xmin) * (W - m.l - m.r), Y = v => H - m.b - (v - ymin) / (ymax - ymin) * (H - m.t - m.b); const tickY = isNarrow() ? H - m.b + tickFs + 8 : H - 30, titleY = isNarrow() ? H - 18 : H - 8, yLabX = isNarrow() ? 36 : 24; let s = `<svg viewBox="0 0 ${W} ${H}">`; for (let q of ticks(xmin, xmax))
+    s += `<text x="${X(q)}" y="${tickY}" text-anchor="middle" font-size="${tickFs}" fill="#555">${+q.toFixed(2)}</text><line x1="${X(q)}" y1="${H - m.b}" x2="${X(q)}" y2="${H - m.b + 6}" stroke="#555"/>`; for (let q of ticks(ymin, ymax))
+    s += `<text x="${m.l - 9}" y="${Y(q) + 5}" text-anchor="end" font-size="${tickFs}" fill="#555">${+q.toFixed(2)}</text><line x1="${m.l - 6}" y1="${Y(q)}" x2="${m.l}" y2="${Y(q)}" stroke="#555"/>`; s += `<path d="M${m.l},${m.t}V${H - m.b}H${W - m.r}" fill="none" stroke="#333" stroke-width="1.5"/><text x="${(m.l + W - m.r) / 2}" y="${titleY}" text-anchor="middle" font-size="${labFs}">${labels[0]}</text><text transform="translate(${yLabX} ${(m.t + H - m.b) / 2}) rotate(-90)" text-anchor="middle" font-size="${labFs}">${labels[1]}</text>`; return { s, X, Y, W, H, m, xmin, xmax, ymin, ymax }; }
 function drawScatter(target, dat, opts = {}) {
     const { x, y } = dat, d = lin(x, y);
-    let z = svgBase(x, y, opts.labels || label[ds]), { s, X, Y, xmin, xmax, H, m } = z;
-    if (opts.band) {
-        let up = [], lo = [];
-        const crit = d.n > 30 ? 1.99 : 2.306;
-        for (let j = 0; j <= 100; j++) {
-            let xv = xmin + (xmax - xmin) * j / 100, yh = d.a + d.b * xv, err = crit * Math.sqrt(d.mse * (1 / d.n + (xv - d.mx) ** 2 / d.xx));
-            up.push(X(xv) + ',' + Y(yh + err));
-            lo.push(X(xv) + ',' + Y(yh - err));
+    let yScale = y;
+    if (opts.pi) {
+        yScale = y.slice();
+        const crit = qt(0.05, d.n - 2);
+        const xlo = Math.min(...x), xhi = Math.max(...x), pad = (xhi - xlo || 1) * .13;
+        for (const xv of [xlo - pad, d.mx, xhi + pad]) {
+            const yh = d.a + d.b * xv, err = crit * Math.sqrt(d.mse * (1 + 1 / d.n + (xv - d.mx) ** 2 / d.xx));
+            yScale.push(yh + err, yh - err);
         }
-        s += `<polygon points="${up.concat(lo.reverse()).join(' ')}" fill="${RED}" fill-opacity=".12"/>`;
+    }
+    let z = svgBase(x, yScale, opts.labels || label[ds]), { s, X, Y, xmin, xmax, H, m } = z;
+    if (opts.band || opts.pi) {
+        const crit = qt(0.05, d.n - 2);
+        const ribbon = (extra) => {
+            let up = [], lo = [];
+            for (let j = 0; j <= 100; j++) {
+                let xv = xmin + (xmax - xmin) * j / 100, yh = d.a + d.b * xv, err = crit * Math.sqrt(d.mse * (extra + 1 / d.n + (xv - d.mx) ** 2 / d.xx));
+                up.push(X(xv) + ',' + Y(yh + err));
+                lo.push(X(xv) + ',' + Y(yh - err));
+            }
+            return up.concat(lo.reverse()).join(' ');
+        };
+        if (opts.pi)
+            s += `<polygon points="${ribbon(1)}" fill="${RED}" fill-opacity=".08" stroke="${RED}" stroke-width="1.4" stroke-dasharray="7 5"/>`;
+        if (opts.band)
+            s += `<polygon points="${ribbon(0)}" fill="${RED}" fill-opacity=".12"/>`;
     }
     if (opts.mean)
         s += `<line x1="${X(xmin)}" y1="${Y(d.my)}" x2="${X(xmax)}" y2="${Y(d.my)}" stroke="${GREEN}" stroke-width="2" stroke-dasharray="8 7"/>`;

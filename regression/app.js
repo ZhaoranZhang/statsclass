@@ -1,11 +1,6 @@
 'use strict';
 // Page state and DOM event handlers. Statistical calculations live in statistics.js.
 const $ = id => document.getElementById(id);
-const BLUE = '#0047AB';
-const RED = '#C8102E';
-const ORANGE = '#FF6B1A';
-const PURPLE = '#6A00F4';
-const GREEN = '#00A99D';
 let ds = 'exercise_mood';
 let selected = 0;
 let diagMode = 'real';
@@ -21,6 +16,7 @@ function updateMain() {
   drawScatter('fitPlot', data, {
     fit: $('fitLine').checked,
     band: $('fitBand').checked,
+    pi: $('fitPI').checked,
     mean: $('fitMean').checked,
   });
 
@@ -34,7 +30,7 @@ function updateMain() {
     SE(b) = <b>${f(model.se)}</b><br>
     t(${model.n - 2}) = <b>${f(model.t)}</b><br>
     F(1, ${model.n - 2}) = <b>${f(model.F)}</b><br>
-    p = <b>${p < 0.001 ? '&lt; .001' : f(p)}</b><br>
+    p ${p < 0.001 ? '&lt; <b>.001</b>' : '= <b>' + f(p).replace(/^0\./, '.') + '</b>'}<br>
     R² = <b>${f(model.r2)}</b>
   `;
 
@@ -80,7 +76,7 @@ function updateResidual() { const dat = realData(), d = lin(dat.x, dat.y); selec
 // ④ Diagnostics: changing data invalidates the previously run SW test.
 function updateDiag() {
   const kind = $('diagKind').value;
-  const data = diagMode === 'real' ? realData() : simData(kind, seed);
+  const data = diagMode === 'real' ? realData() : simData(kind, seed, +$('diagN').value);
 
   plotRF(data);
   plotQQ(data);
@@ -90,27 +86,36 @@ function updateDiag() {
 }
 
 for (const b of document.querySelectorAll('nav button'))
-    b.onclick = () => { document.querySelectorAll('nav button').forEach(v => v.classList.toggle('on', v === b)); document.querySelectorAll('section').forEach(v => v.classList.toggle('on', v.id === b.dataset.tab)); };
+    b.onclick = () => { document.querySelectorAll('nav button').forEach(v => { const on = v === b; v.classList.toggle('on', on); v.setAttribute('aria-selected', on ? 'true' : 'false'); }); document.querySelectorAll('section').forEach(v => v.classList.toggle('on', v.id === b.dataset.tab)); };
 $('fitLine').onchange = updateMain;
 $('fitBand').onchange = updateMain;
+$('fitPI').onchange = updateMain;
 $('fitMean').onchange = updateMain;
 $('predictX').oninput = updatePred;
 $('allResid').onchange = updateResidual;
 $('diagMode').onclick = e => { let b = e.target.closest('button[data-mode]'); if (!b)
-    return; diagMode = b.dataset.mode; $('diagMode').querySelectorAll('button').forEach(v => v.classList.toggle('on', v === b)); $('diagSimCtl').classList.toggle('invisible', diagMode !== 'sim'); $('nextSeed').classList.toggle('invisible', diagMode !== 'sim'); $('diagNCtl').classList.toggle('invisible', diagMode !== 'sim'); updateDiag(); };
+    return; diagMode = b.dataset.mode; $('diagMode').querySelectorAll('button').forEach(v => { const on = v === b; v.classList.toggle('on', on); v.setAttribute('aria-selected', on ? 'true' : 'false'); }); $('diagSimCtl').classList.toggle('invisible', diagMode !== 'sim'); $('nextSeed').classList.toggle('invisible', diagMode !== 'sim'); $('diagNCtl').classList.toggle('invisible', diagMode !== 'sim'); updateDiag(); };
 $('diagN').onchange = updateDiag;
 $('diagKind').onchange = updateDiag;
 $('nextSeed').onclick = () => { seed++; updateDiag(); };
-// Shapiro–Wilk W: Royston coefficients, valid here for n >= 80.
+// Shapiro–Wilk W: Royston approximation, valid for n >= 12.
 function runSW() {
-    const dat = diagMode === 'real' ? realData() : simData($('diagKind').value, seed);
+    const dat = diagMode === 'real' ? realData() : simData($('diagKind').value, seed, +$('diagN').value);
     const result = shapiroWilk(lin(dat.x, dat.y).res);
-    const pText = result.p < .001 ? 'p < .001' : 'p = ' + result.p.toFixed(3);
+    const pText = result.p < .001 ? 'p < .001' : 'p = ' + result.p.toFixed(3).replace(/^0\./, '.');
     const interpretation = result.p < .05 ? 'p < .05：残差显著偏离正态分布。' : 'p ≥ .05：残差未显著偏离正态分布。';
-    $('swResult').innerHTML = `<div class="sw-numbers">W = <b>${result.W.toFixed(4)}</b>　${pText}　(n = ${dat.x.length})</div><div class="sw-formula">W = (Σ aᵢ e₍ᵢ₎)² / Σ(eᵢ − ē)²</div><div class="sw-interpret">W 越接近 1，越符合正态分布。${interpretation}</div>`;
+    $('swResult').innerHTML = `<div class="sw-numbers">W = <b>${result.W.toFixed(4)}</b>　${pText}　(n = ${dat.x.length})</div><div class="sw-formula">W = (Σ aᵢ e₍ᵢ₎)² / Σ(eᵢ − ē)²</div><div class="sw-interpret">W 越接近 1，越符合正态分布。${interpretation}不显著并不证明正态；n 很大时，很小的偏离也会显著，所以先看图。</div>`;
     $('swResult').classList.remove('invisible');
 }
 $('runSW').addEventListener('click', runSW);
+window.addEventListener('resize', () => {
+  const tab = document.querySelector('section.on');
+  if (!tab) return;
+  if (tab.id === 'fit') updateMain();
+  else if (tab.id === 'pred') updatePred();
+  else if (tab.id === 'resid') updateResidual();
+  else updateDiag();
+});
 updateMain();
 updateDiag();
 
