@@ -7,17 +7,15 @@
 <link rel="stylesheet" href="../shared/style.css">
 <link rel="stylesheet" href="style.css">
 </head>
-<body class="student">
+<body>
 <header>
   <p class="back"><a href="../index.html">← 返回首页</a></p>
   <h1>多元线性回归与偏相关</h1>
-  <p>数据：课堂数据 mood_sleep.csv（120 名大学生）</p>
 </header>
 <nav id="nav" role="tablist">
   <button data-s="s1" class="on" role="tab" aria-selected="true">1 偏相关</button>
   <button data-s="s2" role="tab" aria-selected="false">2 多元回归与独特贡献</button>
   <button data-s="s3" role="tab" aria-selected="false">3 多重共线性</button>
-  <button data-s="s5" class="t-only" role="tab" aria-selected="false">核对表</button>
 </nav>
 <main>
 
@@ -33,7 +31,7 @@
     <div class="slider"><span class="lab">手机使用 → 睡眠问题（第三变量）</span><input type="range" id="s1a" min="0" max="0.9" step="0.05" value="0.5"><output id="s1aV"></output></div>
     <div class="slider"><span class="lab">手机使用 → 抑郁（直接作用）</span><input type="range" id="s1c" min="-0.4" max="0.4" step="0.05" value="0"><output id="s1cV"></output></div>
     <div class="slider"><span class="lab">换一批被试（随机种子）</span><input type="range" id="s1seed" min="1" max="50" step="1" value="1"><output id="s1seedV"></output></div>
-    <div class="note">模拟 120 名被试；睡眠问题对抑郁的作用固定。模拟时只控制睡眠一个变量。</div>
+    <div class="note">睡眠问题对抑郁的作用固定。模拟时只控制睡眠一个变量。</div>
   </div>
   <div class="row">
     <div class="grow"><div class="row">
@@ -78,15 +76,6 @@
   <div class="slider"><span class="lab">X1 与 X2 的相关</span><input type="range" id="s3r" min="0" max="0.95" step="0.05" value="0"><output id="s3rV"></output></div>
   <div class="row"><div class="grow" id="s3hist"></div><div class="grow" id="s3scat"></div></div>
   <div class="box stats" id="s3stats"></div>
-</section>
-
-<!-- ============ 5 ============ -->
-<section id="s5">
-  <h2>核对表</h2>
-  <h3>本页由课堂数据算出的数字 vs 课件第三章</h3>
-  <div id="s5table"></div>
-  <h3>网页（JavaScript）计算与 Python pingouin 的逐项对比</h3>
-  <div id="s5valid"></div>
 </section>
 </main>
 <script src="../shared/stats.js"></script>

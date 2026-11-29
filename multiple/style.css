@@ -42,10 +42,6 @@
   .bigbtn { font: inherit; font-size: 19px; padding: 8px 18px; border-radius: 6px; border: 0; cursor: pointer; color: #fff; }
   svg { width: 100%; height: auto; display: block; }
   svg text { font-family: var(--serif); }
-  .ok { color: var(--aqua); }
-  .bad { color: var(--crimson); }
-  body.student .t-only { display: none !important; }
-  body:not(.student) .s-only { display: none !important; }
   @media (max-width: 760px) {
     body { font-size: 17px; } header, nav, main { padding-left: 14px; padding-right: 14px; }
     .slider { grid-template-columns: 1fr 70px; } .slider span.lab { grid-column: 1 / -1; }

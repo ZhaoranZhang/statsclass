@@ -57,8 +57,6 @@ function draw1() {
     const regKeys = ["screen_time"].concat(covKeys);
     const reg = Stats.ols(regKeys.map((k) => d[k]), y);
     html += `<div>多元回归（手机使用 + ${lab}）中手机使用的系数：<span class="num">b = ${n3(reg.coef[1])}，${fp(reg.p[1])}</span></div>`;
-    if (TEACHER) html += `<div class="note">偏相关与回归系数的 p 值相同：两者是同一个检验。</div>`;
-    if (TEACHER && mode === "class") html += `<div class="note">与课件一致：控制睡眠 r = .012，p = .897（第 10 页）；控制睡眠和锻炼 r = .051，p = .583（第 15 页）。</div>`;
   } else {
     $("s1plotB").innerHTML = `<div class="box note" style="margin-top:40px">选择一个控制变量，右边会显示去掉它的影响之后的散点图。</div>`;
   }
@@ -90,8 +88,6 @@ function draw2A() {
     parts.push({ v: shared, c: shared >= 0 ? C.grey : C.tangerine, lab: shared >= 0 ? "共同部分" : "共同部分 < 0" });
     t += `<div>各独特贡献之和 = ${f3(sumSr2)}；共同部分 = R² − 独特贡献之和 = <span class="num">${n3(shared)}</span></div>`;
   }
-  if (TEACHER && sel.length === 3) t += `<div class="note">与课件一致：R² = .395，F(3, 116) = 25.253（第 13、14 页）；sr²：锻炼 .096、手机使用 .002、睡眠 .129（第 21 页）。</div>`;
-  if (TEACHER) t += `<div class="note">独特贡献 sr² = 去掉这个变量后 R² 下降多少 = 分层回归最后加入它时的 ΔR²。</div>`;
   t += `</div>`;
   $("s2table").innerHTML = t;
   $("s2bar").innerHTML = sel.length > 1 ? stackedBar(parts, m.r2) : "";
@@ -126,10 +122,7 @@ function draw2B(exact) {
   $("s2Bbeta").innerHTML = betaBars([v[0], v[1]], [d.b1, d.b2]);
   let h = `<div><span class="num">R² = ${f3(d.R2)}；X1 独特 sr² = ${n3(d.sr1 ** 2)}；X2 独特 sr² = ${n3(d.sr2 ** 2)}；共同部分 = ${n3(d.shared)}</span></div>
     <div><span class="num">β1 = ${n3(d.b1)}（零阶 r = ${f2(v[0])}）；β2 = ${n3(d.b2)}（零阶 r = ${f2(v[1])}）</span></div>`;
-  if (sel2.value.startsWith("本课")) h += TEACHER
-    ? `<div class="note">这里只有锻炼和睡眠两个自变量，R² = .393，与课件分层回归第一步一致（第 18 页）。课件汇总页（第 21 页）是三个自变量一起，所以睡眠的 sr² 那里是 .129，这里是 .185。</div>`
-    : `<div class="note">这里只有锻炼和睡眠两个自变量，所以数字和上面 A 部分（三个自变量）不同。</div>`;
-  if (TEACHER && d.shared < -0.005) h += `<div class="hl">共同部分为负：抑制效应——两个变量放在一起，比分开时解释得更多。</div>`;
+  if (sel2.value.startsWith("本课")) h += `<div class="note">这里只有锻炼和睡眠两个自变量，所以数字和上面 A 部分（三个自变量）不同。</div>`;
   $("s2Bstats").innerHTML = h;
 }
 
@@ -137,7 +130,7 @@ function draw2B(exact) {
 (function () {
   const vif = PRED.map((k) => { const o = PRED.filter((x) => x !== k); return 1 / (1 - Stats.ols(o.map((x) => CLASS[x]), CLASS[k]).r2); });
   $("s3class").innerHTML = `<div>课堂数据的 VIF：<span class="num">锻炼 ${vif[0].toFixed(2)}，手机使用 ${vif[1].toFixed(2)}，睡眠问题 ${vif[2].toFixed(2)}</span></div>
-    <div class="note">${TEACHER ? "与课件一致（第 20 页）：都小于 1.5，没有共线性问题。" : ""}下面用模拟看看，如果自变量高度相关会发生什么。</div>`;
+    <div class="note">下面用模拟看看，如果自变量高度相关会发生什么。</div>`;
 })();
 $("s3r").addEventListener("input", draw3);
 function draw3() {
@@ -150,42 +143,6 @@ function draw3() {
   const vif = 1 / (1 - r * r), tol = 1 - r * r;
   $("s3stats").innerHTML = `<div><span class="num">VIF = ${vif.toFixed(2)}，容忍度 = ${tol.toFixed(2)}</span></div><div><span class="num">b1 的平均标准误 = ${se.toFixed(3)}</span></div><div>检验力：<span class="num hl">${Math.round(pw * 100)}%</span></div>`;
 }
-
-// ================= 5 =================
-(function () {
-  const y = CLASS.depression;
-  const items = [];
-  const add = (lab, page, val, ref, dec = 3) => items.push([lab, page, val.toFixed(dec), ref.toFixed(dec)]);
-  add("手机使用与抑郁 零阶 r", "第 7 页", Stats.corr(CLASS.screen_time, y), 0.266);
-  add("偏相关（控制睡眠）r", "第 10 页", Stats.partialCorr(CLASS.screen_time, y, [CLASS.psqi]).r, 0.012);
-  add("偏相关（控制睡眠）p", "第 10 页", Stats.partialCorr(CLASS.screen_time, y, [CLASS.psqi]).p, 0.897);
-  const m = Stats.ols(PRED.map((k) => CLASS[k]), y);
-  add("多元回归 R²", "第 13 页", m.r2, 0.395);
-  add("锻炼 b", "第 13 页", m.coef[1], -0.812);
-  add("手机使用 b", "第 13 页", m.coef[2], 0.138);
-  add("手机使用 p", "第 13 页", m.p[2], 0.583);
-  add("睡眠问题 b", "第 13 页", m.coef[3], 0.905);
-  add("F(3, 116)", "第 14 页", m.F, 25.253);
-  add("偏相关（控制睡眠和锻炼）r", "第 15 页", Stats.partialCorr(CLASS.screen_time, y, [CLASS.exercise, CLASS.psqi]).r, 0.051);
-  add("偏相关（控制睡眠和锻炼）p", "第 15 页", Stats.partialCorr(CLASS.screen_time, y, [CLASS.exercise, CLASS.psqi]).p, 0.583);
-  add("半偏相关 sr（手机使用）", "第 16 页", Stats.semiPartialCorr(CLASS.screen_time, y, [CLASS.exercise, CLASS.psqi]), 0.040);
-  const r2a = Stats.ols([CLASS.exercise, CLASS.psqi], y).r2;
-  add("分层回归第一步 R²", "第 18 页", r2a, 0.393);
-  add("ΔR²", "第 18 页", m.r2 - r2a, 0.0016, 4);
-  ["exercise", "screen_time", "psqi"].forEach((k, i) => {
-    const o = PRED.filter((x) => x !== k);
-    add("VIF " + NAMES[k], "第 20 页", 1 / (1 - Stats.ols(o.map((x) => CLASS[x]), CLASS[k]).r2), [1.11, 1.30, 1.42][i], 2);
-  });
-  let t = `<table><tr><th>数字</th><th>课件</th><th>本页计算</th><th>课件上的值</th><th></th></tr>`;
-  items.forEach((it) => {
-    const ok = Math.abs(+it[2] - +it[3]) < 1e-9 || it[2] === it[3];
-    t += `<tr><td>${it[0]}</td><td>${it[1]}</td><td class="num">${it[2]}</td><td class="num">${it[3]}</td><td class="${ok ? "ok" : "bad"}">${ok ? "一致" : "不一致"}</td></tr>`;
-  });
-  $("s5table").innerHTML = t + "</table><div class='note'>页码指课件《相关与回归2》。</div>";
-  let v = `<table><tr><th>计算项目</th><th>比较次数</th><th>最大绝对误差</th></tr>`;
-  VALID.rows.forEach((r) => v += `<tr><td>${r[0]}</td><td class="num">${r[1]}</td><td class="num">${r[2]}</td></tr>`);
-  $("s5valid").innerHTML = v + `</table><div class="note">${VALID.note}</div>`;
-})();
 
 // ---------------- init ----------------
 draw1();
