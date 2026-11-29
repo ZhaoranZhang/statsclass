@@ -1,10 +1,7 @@
 // Deterministic diagnostic datasets, so controls reproduce the same plots.
-function rng(a) { return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
-function normal(R) { let u = 0, v = 0; while (!u)
-    u = R(); while (!v)
-    v = R(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
-function simData(kind, seed) {
-    const R = rng(seed), x = [], y = [], n = +$('diagN').value;
+// rng and normal come from ../shared/stats.js. n is an argument: this file does not read the DOM.
+function simData(kind, seed, n) {
+    const R = rng(seed), x = [], y = [];
     for (let i = 0; i < n; i++) {
         const xi = 12 * R(), z = normal(R);
         let noise = z * 2.0;
@@ -24,5 +21,3 @@ function simData(kind, seed) {
     }
     return { x, y };
 }
-// Acklam inverse normal CDF
-
