@@ -86,7 +86,7 @@ function chartFont(base, viewW) {
 }
 
 // Pure statistics: no DOM access and no plotting.
-// Checked against Python pingouin; see VALID in data.js.
+// Checked against Python pingouin.
 const Stats = (function () {
   "use strict";
 
