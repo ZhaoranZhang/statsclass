@@ -326,7 +326,7 @@ c3.addEventListener("dblclick", () => { view.zoom = 1; applyStep(step); });
 c2.addEventListener("pointerdown", (e) => pick2(localPoint(e, c2)));
 
 function pick3(p) {
-  let best = -1, bd = 16;
+  let best = -1, bd = 24;
   for (const s of screenPts) {
     const d = Math.hypot(s.x - p.x, s.y - p.y);
     if (d < bd) { bd = d; best = s.i; }
@@ -334,7 +334,7 @@ function pick3(p) {
   if (best >= 0) model.hi = best;
 }
 function pick2(p) {
-  let best = -1, bd = 16;
+  let best = -1, bd = 24;
   for (const s of hit2) {
     const d = Math.hypot(s.x - p.x, s.y - p.y);
     if (d < bd) { bd = d; best = s.i; }
@@ -409,8 +409,9 @@ function draw3d() {
   ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = "#f8fafc";
   ctx.fillRect(0, 0, w, h);
-  const cx = w * 0.5, cy = h * 0.52;
-  const scale = Math.min(w, h) * 0.36 * view.zoom;
+  const paired = $("main").classList.contains("show2");
+  const cx = w * 0.48, cy = h * 0.5;
+  const scale = Math.min(w, h) * (paired ? 0.2 : 0.26) * view.zoom;
   const N = {
     x: (v) => (v - model.rx[0]) / (model.rx[1] - model.rx[0]) * 2 - 1,
     y: (v) => (v - model.ry[0]) / (model.ry[1] - model.ry[0]) * 2 - 1,
@@ -446,27 +447,28 @@ function draw3d() {
     ctx.lineWidth = 1.6;
     const a = map(ticks.lo), b = map(ticks.hiEdge);
     const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1;
-    if (L < 40) { ctx.globalAlpha = 1; return; }
+    if (L < 56) { ctx.globalAlpha = 1; return; }
+    ctx.lineWidth = 2.4;
     ctx.beginPath();
     ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
     ctx.stroke();
     ctx.globalAlpha = 1;
-    ctx.font = `600 16px ${FONT}`;
-    const lx = b.x + dx / L * 20, ly = b.y + dy / L * 20;
+    ctx.font = `600 28px ${FONT}`;
+    const lx = b.x + dx / L * 28, ly = b.y + dy / L * 28;
     const tw = ctx.measureText(axisName).width;
-    ctx.fillStyle = "rgba(248,250,252,0.88)";
-    ctx.fillRect(lx - tw / 2 - 4, ly - 11, tw + 8, 22);
+    ctx.fillStyle = "rgba(248,250,252,0.9)";
+    ctx.fillRect(lx - tw / 2 - 6, ly - 18, tw + 12, 36);
     ctx.fillStyle = color;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(axisName, lx, ly);
-    ctx.font = `13px ${FONT}`;
-    ctx.fillStyle = COL.muted;
+    ctx.font = `600 20px ${FONT}`;
+    ctx.fillStyle = COL.ink;
     const span = ticks.hiEdge - ticks.lo || 1;
     for (const t of ticks.values) {
       if (t < ticks.lo + span * 0.12) continue;
       const p = map(t);
-      ctx.fillText(tickText(t), p.x + (-dy / L) * 14, p.y + (dx / L) * 14);
+      ctx.fillText(tickText(t), p.x + (-dy / L) * 24, p.y + (dx / L) * 24);
     }
   }
   const xt = niceTicks(model.rx[0], model.rx[1], 3);
@@ -625,7 +627,7 @@ function draw3d() {
     order.push({ i, p: P(model.x[i], model.y[i], model.z[i]) });
   }
   order.sort((a, b) => b.p.z - a.p.z);
-  const rad = model.n > 140 ? 3.3 : 4.3;
+  const rad = model.n > 140 ? 6.2 : 7.4;
   const fade = now.slices > 0.4 || now.plane > 0.4 ? 0.55 : 0.8;
   for (const o of order) {
     screenPts.push({ i: o.i, x: o.p.x, y: o.p.y });
@@ -641,14 +643,14 @@ function draw3d() {
   ctx.beginPath();
   ctx.fillStyle = COL.orange;
   ctx.strokeStyle = "#fff";
-  ctx.lineWidth = 2;
-  ctx.arc(hp.x, hp.y, 8, 0, 7);
+  ctx.lineWidth = 2.5;
+  ctx.arc(hp.x, hp.y, 13, 0, 7);
   ctx.fill();
   ctx.stroke();
 
   if (step === "cloud" || step === "plane" || step === "peel") {
     const label = `${tickText(model.x[model.hi])}  ${tickText(model.y[model.hi])}  ${tickText(model.z[model.hi])}`;
-    ctx.font = `600 14px ${FONT}`;
+    ctx.font = `600 24px ${FONT}`;
     ctx.fillStyle = COL.orange;
     ctx.textAlign = "left";
     ctx.textBaseline = "bottom";
@@ -662,43 +664,62 @@ function draw3d() {
   }
 }
 
-function plotArea(ctx, area, xr, yr, xlab, ylab) {
-  const m = { l: 54, r: 16, t: 30, b: 40 };
-  const X = (v) => area.x + m.l + (v - xr[0]) / (xr[1] - xr[0]) * (area.w - m.l - m.r);
-  const Y = (v) => area.y + m.t + (yr[1] - v) / (yr[1] - yr[0]) * (area.h - m.t - m.b);
-  ctx.strokeStyle = "#cbd5e1";
-  ctx.lineWidth = 1;
+function plotArea(ctx, area, xr, yr, xlab, ylab, square = true) {
+  const box = { l: 108, r: 64, t: 28, b: 78 };
+  let pw = Math.max(80, area.w - box.l - box.r);
+  let ph = Math.max(80, area.h - box.t - box.b);
+  let ox = area.x + box.l;
+  let oy = area.y + box.t;
+  if (square) {
+    const side = Math.min(pw, ph);
+    ox += (pw - side) / 2;
+    oy += (ph - side) / 2;
+    pw = side;
+    ph = side;
+  }
+  const X = (v) => ox + (v - xr[0]) / (xr[1] - xr[0]) * pw;
+  const Y = (v) => oy + (yr[1] - v) / (yr[1] - yr[0]) * ph;
+  ctx.strokeStyle = "#334155";
+  ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(X(xr[0]), Y(yr[0]));
   ctx.lineTo(X(xr[1]), Y(yr[0]));
   ctx.moveTo(X(xr[0]), Y(yr[0]));
   ctx.lineTo(X(xr[0]), Y(yr[1]));
   ctx.stroke();
-  ctx.font = `13px ${FONT}`;
-  ctx.fillStyle = COL.muted;
+  ctx.font = `600 22px ${FONT}`;
+  ctx.fillStyle = COL.ink;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
   for (const t of niceTicks(xr[0], xr[1], 4)) {
-    if (t < xr[0] + (xr[1] - xr[0]) * 0.02 || t > xr[1] - (xr[1] - xr[0]) * 0.02) continue;
-    ctx.fillText(tickText(t), X(t), Y(yr[0]) + 6);
+    if (t < xr[0] + (xr[1] - xr[0]) * 0.04 || t > xr[1] - (xr[1] - xr[0]) * 0.04) continue;
+    ctx.fillText(tickText(t), X(t), Y(yr[0]) + 10);
   }
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
   for (const t of niceTicks(yr[0], yr[1], 4)) {
-    if (t < yr[0] + (yr[1] - yr[0]) * 0.03 || t > yr[1] - (yr[1] - yr[0]) * 0.03) continue;
-    ctx.fillText(tickText(t), X(xr[0]) - 8, Y(t));
+    if (t < yr[0] + (yr[1] - yr[0]) * 0.05 || t > yr[1] - (yr[1] - yr[0]) * 0.05) continue;
+    ctx.fillText(tickText(t), X(xr[0]) - 12, Y(t));
   }
-  ctx.font = `600 15px ${FONT}`;
+  ctx.font = `600 28px ${FONT}`;
   ctx.textAlign = "center";
-  ctx.textBaseline = "bottom";
-  ctx.fillStyle = COL.ink;
-  ctx.fillText(xlab, area.x + (m.l + area.w - m.r) / 2, area.y + area.h - 4);
+  ctx.textBaseline = "top";
+  ctx.fillText(xlab, ox + pw / 2, oy + ph + 42);
   ctx.save();
-  ctx.translate(area.x + 16, area.y + (m.t + area.h - m.b) / 2);
+  ctx.translate(ox - 78, oy + ph / 2);
   ctx.rotate(-Math.PI / 2);
+  ctx.textBaseline = "middle";
   ctx.fillText(ylab, 0, 0);
   ctx.restore();
-  return { X, Y, m };
+  return {
+    X, Y,
+    m: {
+      l: ox - area.x,
+      t: oy - area.y,
+      r: area.x + area.w - (ox + pw),
+      b: area.y + area.h - (oy + ph),
+    },
+  };
 }
 
 function dots(ctx, X, Y, xs, ys, color) {
@@ -710,7 +731,7 @@ function dots(ctx, X, Y, xs, ys, color) {
     hit2.push({ i, x, y });
     ctx.globalAlpha = 0.45;
     ctx.beginPath();
-    ctx.arc(x, y, 3.6, 0, 7);
+    ctx.arc(x, y, 6.5, 0, 7);
     ctx.fill();
   }
   ctx.globalAlpha = 1;
@@ -719,8 +740,8 @@ function dots(ctx, X, Y, xs, ys, color) {
   ctx.beginPath();
   ctx.fillStyle = COL.orange;
   ctx.strokeStyle = "#fff";
-  ctx.lineWidth = 1.6;
-  ctx.arc(x, y, 6.5, 0, 7);
+  ctx.lineWidth = 2.4;
+  ctx.arc(x, y, 12, 0, 7);
   ctx.fill();
   ctx.stroke();
   return { x, y };
@@ -748,12 +769,12 @@ function drawLine(ctx, sc, xr, coef, color, width, dash) {
 }
 
 function tag(ctx, x, y, text, color, anchor) {
-  ctx.font = `600 14px ${FONT}`;
+  ctx.font = `600 24px ${FONT}`;
   const w = ctx.measureText(text).width;
   const align = anchor || "left";
   const left = align === "right" ? x - w : align === "center" ? x - w / 2 : x;
-  ctx.fillStyle = "rgba(255,255,255,0.9)";
-  ctx.fillRect(left - 3, y - 10, w + 6, 20);
+  ctx.fillStyle = "rgba(255,255,255,0.92)";
+  ctx.fillRect(left - 5, y - 16, w + 10, 32);
   ctx.fillStyle = color;
   ctx.textAlign = align;
   ctx.textBaseline = "middle";
@@ -768,7 +789,7 @@ function facePair() {
 
 function drawFace(ctx, w, h) {
   const pair = facePair();
-  const strip = step === "corr" ? 132 : 0;
+  const strip = step === "corr" ? 168 : 0;
   const area = { x: 0, y: 0, w, h: h - strip };
   const xr = padded(pair.a, 0.08), yr = padded(pair.b, 0.1);
   const sc = plotArea(ctx, area, xr, yr, pair.al, pair.bl);
@@ -776,7 +797,7 @@ function drawFace(ctx, w, h) {
     ctx.save();
     ctx.globalAlpha = Math.min(1, now.line);
     clipPlot(ctx, area, sc);
-    drawLine(ctx, sc, xr, pair.fit.coef, COL.ink, 2.2);
+    drawLine(ctx, sc, xr, pair.fit.coef, COL.ink, 3.2);
     ctx.restore();
   }
   if (now.bars > 0.08) {
@@ -837,7 +858,7 @@ function drawProducts(ctx, pair, w, h, strip) {
 
 function drawSlice(ctx, w, h) {
   const area = { x: 0, y: 0, w, h };
-  const xr = padded(model.x, 0.08);
+  const xr = padded(model.x, 0.14);
   const ys = model.z.slice();
   for (const yv of model.slices) {
     ys.push(model.plane.coef[0] + model.plane.coef[1] * model.x0 + model.plane.coef[2] * yv);
@@ -849,12 +870,11 @@ function drawSlice(ctx, w, h) {
   ctx.globalAlpha = Math.min(1, now.slices);
   model.slices.forEach((yv, k) => {
     const coef = [model.plane.coef[0] + model.plane.coef[2] * yv, model.plane.coef[1]];
-    drawLine(ctx, sc, xr, coef, COL.slices[k], 2.4);
+    drawLine(ctx, sc, xr, coef, COL.slices[k], 3.2);
   });
-  drawLine(ctx, sc, xr, model.zx.coef, COL.blue, 1.8, [6, 4]);
+  drawLine(ctx, sc, xr, model.zx.coef, COL.blue, 2.6, [7, 5]);
   ctx.restore();
   dots(ctx, sc.X, sc.Y, model.x, model.z);
-  ctx.font = `600 14px ${FONT}`;
   model.slices.forEach((yv, k) => {
     const coef = [model.plane.coef[0] + model.plane.coef[2] * yv, model.plane.coef[1]];
     const xv = model.x1;
@@ -871,11 +891,11 @@ function drawSlice(ctx, w, h) {
 }
 
 function drawPeel(ctx, w, h) {
-  const gap = 8;
+  const gap = 12;
   const hh = (h - gap) / 2;
   drawOnePeel(ctx, { x: 0, y: 0, w, h: hh }, model.y, model.x, model.yl, model.xl, model.xy, COL.teal);
   hitSave();
-  drawOnePeel(ctx, { x: 0, y: hh + gap, w, h: hh - 4 }, model.y, model.z, model.yl, model.zl, model.zy, COL.purple);
+  drawOnePeel(ctx, { x: 0, y: hh + gap, w, h: hh }, model.y, model.z, model.yl, model.zl, model.zy, COL.purple);
   hitMerge();
 }
 let holdHits = [];
@@ -898,11 +918,11 @@ function drawOnePeel(ctx, area, xs, ys, xl, yl, fit, color) {
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
-  drawLine(ctx, sc, xr, fit.coef, COL.ink, 2);
+  drawLine(ctx, sc, xr, fit.coef, COL.ink, 3);
   const i = model.hi;
   const y1 = ys[i], y0 = y1 + (fit.fitted[i] - y1) * now.peel;
   ctx.strokeStyle = color;
-  ctx.lineWidth = 3;
+  ctx.lineWidth = 4;
   ctx.beginPath();
   ctx.moveTo(sc.X(xs[i]), sc.Y(y1));
   ctx.lineTo(sc.X(xs[i]), sc.Y(y0));
@@ -920,7 +940,7 @@ function drawPartial(ctx, w, h) {
   crossZero(ctx, sc, xr, yr);
   clipPlot(ctx, area, sc);
   ctx.globalAlpha = Math.min(1, now.partial);
-  drawLine(ctx, sc, xr, model.partialFit.coef, COL.ink, 2.2);
+  drawLine(ctx, sc, xr, model.partialFit.coef, COL.ink, 3.2);
   const i = model.hi;
   ctx.setLineDash([4, 3]);
   ctx.lineWidth = 1.6;
@@ -953,7 +973,7 @@ function crossZero(ctx, sc, xr, yr) {
 }
 
 function drawSemi(ctx, w, h) {
-  const barH = 78, gap = 6;
+  const barH = 108, gap = 8;
   const ph = (h - barH - gap) / 2;
   const top = { x: 0, y: 0, w, h: ph };
   const bot = { x: 0, y: ph + 2, w, h: ph };
@@ -963,7 +983,7 @@ function drawSemi(ctx, w, h) {
   const sc1 = plotArea(ctx, top, xr, yr1, model.xl + "⊥", model.zl + "⊥");
   crossZero(ctx, sc1, xr, yr1);
   clipPlot(ctx, top, sc1);
-  drawLine(ctx, sc1, xr, model.partialFit.coef, COL.ink, 2);
+  drawLine(ctx, sc1, xr, model.partialFit.coef, COL.ink, 3);
   ctx.restore();
   dots(ctx, sc1.X, sc1.Y, model.u, model.v);
   const hitsTop = hit2.splice(0, hit2.length);
@@ -973,13 +993,13 @@ function drawSemi(ctx, w, h) {
   const sc2 = plotArea(ctx, bot, xr, yr2, model.xl + "⊥", model.zl);
   clipPlot(ctx, bot, sc2);
   ctx.globalAlpha = Math.min(1, 0.35 + now.semi);
-  drawLine(ctx, sc2, xr, model.semiFit.coef, COL.ink, 2);
+  drawLine(ctx, sc2, xr, model.semiFit.coef, COL.ink, 3);
   ctx.restore();
   dots(ctx, sc2.X, sc2.Y, model.u, model.z);
   hit2.push(...hitsTop);
-  tag(ctx, bot.x + sc2.m.l + 8, bot.y + sc2.m.t + 14, "r = " + fnum(model.r.semi, 3), COL.ink);
-  tag(ctx, bot.x + sc2.m.l + 78, bot.y + sc2.m.t + 14, "r² = " + fnum(model.r.semi ** 2, 3), COL.orange);
-  tag(ctx, bot.x + bot.w - sc2.m.r - 6, bot.y + sc2.m.t + 14, fnum(model.semiFit.coef[1], 2), COL.purple, "right");
+  tag(ctx, bot.x + sc2.m.l + 8, bot.y + sc2.m.t + 18, "r = " + fnum(model.r.semi, 3), COL.ink);
+  tag(ctx, bot.x + sc2.m.l + 8, bot.y + sc2.m.t + 52, "r² = " + fnum(model.r.semi ** 2, 3), COL.orange);
+  tag(ctx, bot.x + sc2.m.l + 8, bot.y + sc2.m.t + 86, fnum(model.semiFit.coef[1], 2), COL.purple);
   drawBar(ctx, 16, h - barH + 8, w - 32, barH - 16);
 }
 
@@ -998,8 +1018,8 @@ function drawBar(ctx, x, y, w, h) {
   const r2y = model.zy.r2;
   const delta = model.plane.r2 - r2y;
   const maxV = Math.max(0.55, model.plane.r2 + 0.08);
-  const trackY = y + 8;
-  const trackH = 28;
+  const trackY = y + 4;
+  const trackH = 40;
   roundRect(ctx, x, trackY, w, trackH, 6);
   ctx.fillStyle = "#eef2f6";
   ctx.fill();
@@ -1013,7 +1033,7 @@ function drawBar(ctx, x, y, w, h) {
   ctx.fillStyle = COL.orange;
   ctx.fillRect(x + gw, trackY, Math.max(dw, delta > 0.0005 ? 3 : 0), trackH);
   ctx.restore();
-  ctx.font = `600 14px ${FONT}`;
+  ctx.font = `600 22px ${FONT}`;
   ctx.textBaseline = "middle";
   if (gw > 52) {
     ctx.fillStyle = "#fff";
@@ -1027,18 +1047,19 @@ function drawBar(ctx, x, y, w, h) {
   ctx.fillText((delta >= 0 ? "+" : "") + fnum(delta, 3), dxLab, trackY + trackH / 2);
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
-  ctx.font = `13px ${FONT}`;
-  const keyY = trackY + trackH + 8;
+  ctx.font = `600 22px ${FONT}`;
+  const keyY = trackY + trackH + 10;
   ctx.fillStyle = COL.teal;
-  ctx.fillRect(x, keyY + 3, 12, 12);
+  ctx.fillRect(x, keyY + 4, 18, 18);
   ctx.fillStyle = COL.ink;
-  ctx.fillText(model.yl, x + 16, keyY);
+  ctx.fillText(model.yl, x + 24, keyY);
+  const nameW = ctx.measureText(model.yl).width;
   ctx.fillStyle = COL.orange;
-  ctx.fillRect(x + 78, keyY + 3, 12, 12);
+  ctx.fillRect(x + 40 + nameW, keyY + 4, 18, 18);
   ctx.fillStyle = COL.ink;
-  ctx.fillText(model.xl, x + 94, keyY);
+  ctx.fillText(model.xl, x + 64 + nameW, keyY);
   ctx.fillStyle = COL.muted;
-  ctx.fillText("R²", x + 160, keyY);
+  ctx.fillText("R²", x + 80 + nameW + ctx.measureText(model.xl).width, keyY);
 }
 
 function draw2d() {

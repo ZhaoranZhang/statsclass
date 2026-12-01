@@ -52,22 +52,24 @@ button {
 button.on { background: #eff6ff; color: var(--accent); border-color: #bfdbfe; }
 #play { background: var(--blue); color: #fff; border-color: var(--blue); }
 #play.on { background: #c75421; border-color: #c75421; }
-main { flex: 1; min-height: 0; display: flex; }
+main { flex: 1; min-height: 0; display: flex; align-items: stretch; }
 .stage { min-width: 0; min-height: 0; position: relative; }
-#stage3 { flex: 1; }
+#stage3 { flex: 1 1 auto; }
 #stage2 {
   width: 0;
   overflow: hidden;
-  transition: width 0.35s ease;
   display: flex;
   flex-direction: column;
   background: #fff;
   border-left: 0 solid var(--line);
 }
-main.show2 #stage2 {
-  width: min(560px, 44vw);
-  border-left-width: 1px;
+main.show2 {
+  display: grid;
+  grid-template-columns: minmax(0, 0.86fr) minmax(0, 1.14fr);
 }
+main.show2 #stage3,
+main.show2 #stage2 { width: auto; height: 100%; }
+main.show2 #stage2 { border-left-width: 1px; }
 #faces { padding: 10px 12px 0; }
 #faces[hidden] { display: none; }
 canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
@@ -77,7 +79,6 @@ canvas:active { cursor: grabbing; }
   header { padding: 8px; }
   h1 { font-size: 17px; }
   button { font-size: 14px; padding: 5px 9px; }
-  main.show2 { flex-direction: column; }
-  main.show2 #stage3 { height: 52%; flex: none; }
-  main.show2 #stage2 { width: 100%; height: 48%; border-left: 0; border-top: 1px solid var(--line); }
+  main.show2 { grid-template-columns: 1fr; grid-template-rows: 46% 54%; }
+  main.show2 #stage2 { border-left: 0; border-top: 1px solid var(--line); }
 }

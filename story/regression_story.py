@@ -1,0 +1,177 @@
+"""课堂数据版的回归几何图序。
+
+默认画出两组：手机·睡眠·抑郁，锻炼·睡眠·抑郁。
+图序与原来的几何示例相同：点云、平面、固定睡眠的切线、两根残差、偏相关、半偏。
+"""
+from pathlib import Path
+import json
+import re
+import numpy as np
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib import font_manager
+
+root = Path(__file__).resolve().parent
+text = (root.parent / "multiple" / "data.js").read_text(encoding="utf-8")
+CLASS = json.loads(re.search(r"const CLASS = (\{.*?\});", text, re.S).group(1))
+
+for name in ("Microsoft YaHei", "WenQuanYi Micro Hei", "Noto Sans CJK SC"):
+    if any(name in f.name for f in font_manager.fontManager.ttflist):
+        plt.rcParams["font.family"] = name
+        break
+plt.rcParams.update({
+    "axes.unicode_minus": False,
+    "font.size": 15,
+    "axes.labelsize": 18,
+    "axes.titlesize": 16,
+    "xtick.labelsize": 14,
+    "ytick.labelsize": 14,
+    "axes.spines.top": False,
+    "axes.spines.right": False,
+})
+
+blue, orange, pale = "#285978", "#c75421", "#82bdd0"
+cut_colors = ["#117888", "#a23d32", "#6c4696"]
+
+
+def fit(target, *inputs):
+    design = np.column_stack((np.ones_like(target), *inputs))
+    coef = np.linalg.lstsq(design, target, rcond=None)[0]
+    return coef, design @ coef
+
+
+def story(folder, x, y, z, xl, yl, zl, slices, p):
+    out = root / "figures" / folder
+    out.mkdir(parents=True, exist_ok=True)
+    x, y, z = map(np.asarray, (x, y, z))
+    x = x.astype(float)
+    y = y.astype(float)
+    z = z.astype(float)
+
+    (b0, bx, by), zh = fit(z, x, y)
+    (cx, dx), x_y = fit(x, y)
+    (cz, dz), z_y = fit(z, y)
+    (cm, dm), _ = fit(z, x)
+    u, v = x - x_y, z - z_y
+    (resid_intercept, slope), _ = fit(v, u)
+    r = np.corrcoef(u, v)[0, 1]
+    assert np.isclose(slope, bx)
+
+    tx = np.linspace(x.min(), x.max(), 40)
+    X, Y = np.meshgrid(tx, np.linspace(y.min(), y.max(), 36))
+    Z = b0 + bx * X + by * Y
+    zlim = (min(z.min(), Z.min()) - 0.6, max(z.max(), Z.max()) + 0.8)
+    xlim = (x.min() - 0.4, x.max() + 0.4)
+    ylim = (y.min() - 0.4, y.max() + 0.4)
+
+    def save(fig, number):
+        fig.savefig(out / f"regression_story_{number:02}.png", dpi=150, facecolor="white")
+        plt.close(fig)
+
+    def cloud(ax, plane=False):
+        ax.scatter(x, y, z, c=blue, s=36, alpha=0.72, depthshade=False)
+        if plane:
+            ax.plot_surface(X, Y, Z, color=pale, alpha=0.28, shade=False)
+        ax.scatter(x[p], y[p], z[p], s=160, c=orange, edgecolor="white", linewidth=0.8, depthshade=False)
+        ax.text(x[p], y[p], z[p] + 0.06 * (zlim[1] - zlim[0]), "P", color=orange, weight="bold", fontsize=16)
+        ax.set(xlabel=xl, ylabel=yl, zlabel=zl, xlim=xlim, ylim=ylim, zlim=zlim)
+        ax.view_init(elev=24, azim=-59)
+        ax.set_proj_type("ortho")
+        ax.tick_params(labelsize=12)
+
+    for step, title in [(1, "原始三维点云"), (2, "多重回归平面与沿竖直方向的残差")]:
+        fig = plt.figure(figsize=(7.2, 5.6), layout="constrained")
+        ax = fig.add_subplot(projection="3d")
+        cloud(ax, plane=step == 2)
+        if step == 2:
+            for i in range(len(x)):
+                ax.plot([x[i]] * 2, [y[i]] * 2, [zh[i], z[i]],
+                        c=orange if i == p else blue, lw=2.6 if i == p else 0.7,
+                        alpha=1 if i == p else 0.22)
+            ax.scatter(x[p], y[p], zh[p], c=orange, marker="x", s=80)
+            ax.set_title(f"预测 {zl} = {b0:.2f} + {bx:.2f}{xl} + {by:.2f}{yl}")
+        fig.suptitle(title, fontsize=20)
+        save(fig, step)
+
+    def highlight(ax, a, b, label="P", offset=(8, -18)):
+        ax.scatter(a, b, c=orange, s=120, edgecolor="white", zorder=6)
+        ax.annotate(label, (a, b), xytext=offset, textcoords="offset points",
+                    color=orange, weight="bold", fontsize=15, zorder=7)
+
+    fig = plt.figure(figsize=(13.2, 5.8), layout="constrained")
+    fig.get_layout_engine().set(w_pad=0.4, wspace=0.08)
+    ax = fig.add_subplot(121, projection="3d")
+    side = fig.add_subplot(122)
+    cloud(ax, plane=True)
+    wall_x, wall_z = np.meshgrid(xlim, zlim)
+    ax.plot_surface(wall_x, np.full_like(wall_x, y.min()), wall_z, color=cut_colors[1], alpha=0.10, shade=False)
+    side.scatter(x, z, s=42, c=blue, alpha=0.35)
+    side.plot(tx, cm + dm * tx, "--", c=blue, lw=2, label=f"只用{xl} · 斜率 {dm:.2f}")
+    for k, color in zip(slices, cut_colors):
+        line = b0 + bx * tx + by * k
+        ax.plot(tx, np.full_like(tx, k), line, c=color, lw=2.8)
+        side.plot(tx, line, c=color, lw=2.6, label=f"{yl} = {k:g} · {bx:.2f}")
+    highlight(side, x[p], z[p], f"P 的{yl} = {y[p]:.0f}" if abs(y[p] - round(y[p])) < 0.05 else f"P 的{yl} = {y[p]:.2f}")
+    ax.set_title(f"固定{yl}，取平面上的交线")
+    side.set(xlabel=xl, ylabel=zl, ylim=zlim, xlim=xlim, title=f"投影到{xl}–{zl} · 切线斜率都是 {bx:.2f}")
+    side.legend(loc="upper left", bbox_to_anchor=(0.0, 0.86), frameon=True, framealpha=0.92, fontsize=13)
+    save(fig, 3)
+
+    fig, axes = plt.subplots(2, 1, figsize=(7.4, 9.2), layout="constrained")
+    grid = np.array([y.min(), y.max()])
+    for ax, target, pred, coef, symbol, color in zip(
+        axes, [x, z], [x_y, z_y], [(cx, dx), (cz, dz)], [xl, zl], ["#138078", "#65469a"]
+    ):
+        ax.vlines(y, pred, target, color=blue, lw=1.0, alpha=0.22)
+        ax.scatter(y, target, s=36, c=blue, alpha=0.45)
+        ax.plot(grid, coef[0] + coef[1] * grid, c=blue, lw=2.4)
+        ax.axvline(y[p], c=orange, ls=":", lw=1.2)
+        ax.vlines(y[p], pred[p], target[p], color=color, lw=3.6, zorder=4)
+        ax.scatter(y[p], pred[p], marker="x", c=color, s=80, zorder=5)
+        highlight(ax, y[p], target[p])
+        ax.annotate(f"{symbol}⊥ = {target[p] - pred[p]:+.2f}",
+                    (y[p], (target[p] + pred[p]) / 2), xytext=(10, 0), textcoords="offset points",
+                    color=color, va="center", fontsize=15,
+                    bbox=dict(fc="white", ec="none", alpha=0.88), zorder=8)
+        ax.set(xlabel=yl, ylabel=symbol, title=f"用{yl}预测{symbol}")
+    fig.suptitle(f"同一个{yl}，两根带正负号的残差", fontsize=20)
+    save(fig, 4)
+
+    fig, ax = plt.subplots(figsize=(7.2, 7.2), layout="constrained")
+    ax.axhline(0, c="#9aabb4", lw=1)
+    ax.axvline(0, c="#9aabb4", lw=1)
+    ax.scatter(u, v, c=blue, s=46, alpha=0.55)
+    span = np.array([u.min(), u.max()])
+    ax.plot(span, resid_intercept + slope * span, c=blue, lw=2.4,
+            label=f"斜率 {slope:.2f} · 偏相关 {r:.3f}")
+    ax.hlines(v[p], 0, u[p], colors="#138078", ls="--", lw=2)
+    ax.vlines(u[p], v[p], 0, colors="#65469a", ls="--", lw=2)
+    highlight(ax, u[p], v[p], f"P ({u[p]:+.2f}, {v[p]:+.2f})", (-12, -22))
+    ax.set(xlabel=f"{xl}⊥ · 减去由{yl}预测的部分", ylabel=f"{zl}⊥ · 减去由{yl}预测的部分",
+           title="两根残差合成一个点")
+    ax.set_box_aspect(1)
+    ax.legend(loc="best", frameon=False, fontsize=14)
+    save(fig, 5)
+
+    fig, axes = plt.subplots(2, 1, figsize=(7.4, 9.4), sharex=True, layout="constrained")
+    for ax, target, title, ylabel in zip(
+        axes, (v, z), ("偏相关", "半偏相关"),
+        (f"{zl}⊥", zl),
+    ):
+        (offset, line_slope), _ = fit(target, u)
+        corr = np.corrcoef(u, target)[0, 1]
+        ax.axvline(0, color="#9aabb4", lw=1)
+        ax.scatter(u, target, c=blue, s=42, alpha=0.5)
+        ax.plot(span, offset + line_slope * span, color=blue, lw=2.4, label=f"斜率 {line_slope:.2f}")
+        highlight(ax, u[p], target[p], f"P ({u[p]:+.2f}, {target[p]:+.2f})")
+        ax.set(title=f"{title}  r = {corr:.3f}", xlabel=f"{xl}⊥", ylabel=ylabel)
+        ax.legend(loc="best", frameon=False, fontsize=14)
+        assert np.isclose(line_slope, bx)
+    fig.suptitle("偏相关与半偏相关 · 斜率相同", fontsize=20)
+    save(fig, 6)
+    print(f"{folder}: {yl}={y[p]:.2f}, {xl}⊥={u[p]:+.2f}, {zl}⊥={v[p]:+.2f}, b={bx:.3f}, r={r:.3f}")
+
+
+story("phone", CLASS["screen_time"], CLASS["psqi"], CLASS["depression"], "手机", "睡眠", "抑郁", [2, 6, 10], 86)
+story("exercise", CLASS["exercise"], CLASS["psqi"], CLASS["depression"], "锻炼", "睡眠", "抑郁", [2, 6, 10], 23)
