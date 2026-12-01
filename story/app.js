@@ -1,0 +1,1087 @@
+"use strict";
+
+const FONT = '"Noto Serif SC","Songti SC","SimSun","WenQuanYi Micro Hei",serif';
+const COL = {
+  blue: "#285978",
+  orange: "#c75421",
+  teal: "#0f766e",
+  purple: "#6c4696",
+  ink: "#1e293b",
+  muted: "#64748b",
+  faint: "#e2e8f0",
+  axis: "#94a3b8",
+  plane: [130, 189, 208],
+  slices: ["#117888", "#a23d32", "#6c4696"],
+};
+const HOME = { elev: -156, azim: 42 };
+const FLAT = {
+  xy: { elev: -90, azim: 0 },
+  xz: { elev: -180, azim: 0 },
+  yz: { elev: -180, azim: -90 },
+};
+const OBLIQUE = {
+  xy: { elev: -100, azim: 10 },
+  xz: { elev: -162, azim: 22 },
+  yz: { elev: -162, azim: -68 },
+};
+const STEPS = [
+  ["cloud", "点云"],
+  ["project", "投影"],
+  ["corr", "相关"],
+  ["plane", "平面"],
+  ["slice", "固定"],
+  ["peel", "剔除"],
+  ["partial", "偏相关"],
+  ["semi", "半偏"],
+];
+
+const $ = (id) => document.getElementById(id);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const minus = (s) => String(s).replace(/-/g, "−");
+function fnum(v, d = 2) {
+  if (!isFinite(v)) return "";
+  let digits = d;
+  if (v !== 0 && Math.abs(v) < 0.5 * 10 ** -d) digits = d + 1;
+  let s = Math.abs(v).toFixed(digits);
+  if (Math.abs(v) < 1) s = s.replace(/^0/, "");
+  return (v < 0 ? "−" : "") + s;
+}
+function tickText(v) {
+  if (Math.abs(v) >= 10 || Math.abs(v - Math.round(v)) < 0.05) return minus(Math.round(v));
+  return minus((Math.round(v * 10) / 10).toFixed(1));
+}
+function niceTicks(lo, hi, n = 4) {
+  const span = hi - lo || 1;
+  const step0 = span / n;
+  const mag = Math.pow(10, Math.floor(Math.log10(step0)));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => span / s <= n + 0.6) || step0;
+  const out = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(8));
+  return out;
+}
+function damp(a, b, dt, speed) {
+  return a + (b - a) * (1 - Math.exp(-speed * dt));
+}
+function dampAngle(a, b, dt, speed) {
+  const d = ((b - a + 540) % 360) - 180;
+  return a + d * (1 - Math.exp(-speed * dt));
+}
+
+function solve(A, b) {
+  const n = b.length;
+  const M = A.map((row, i) => row.concat(b[i]));
+  for (let c = 0; c < n; c++) {
+    let piv = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[piv][c])) piv = r;
+    [M[c], M[piv]] = [M[piv], M[c]];
+    const div = M[c][c];
+    for (let k = c; k <= n; k++) M[c][k] /= div;
+    for (let r = 0; r < n; r++) {
+      if (r === c) continue;
+      const f = M[r][c];
+      for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k];
+    }
+  }
+  return M.map((row) => row[n]);
+}
+function ols(y, cols) {
+  const n = y.length, p = cols.length + 1;
+  const A = Array.from({ length: p }, () => Array(p).fill(0));
+  const rhs = Array(p).fill(0);
+  for (let i = 0; i < n; i++) {
+    const row = [1];
+    for (let c = 0; c < cols.length; c++) row.push(cols[c][i]);
+    for (let a = 0; a < p; a++) {
+      rhs[a] += row[a] * y[i];
+      for (let c = 0; c < p; c++) A[a][c] += row[a] * row[c];
+    }
+  }
+  const coef = solve(A, rhs);
+  const fitted = Array(n);
+  let my = 0;
+  for (let i = 0; i < n; i++) my += y[i];
+  my /= n;
+  let sse = 0, sst = 0;
+  for (let i = 0; i < n; i++) {
+    let yhat = 0;
+    yhat += coef[0];
+    for (let c = 0; c < cols.length; c++) yhat += coef[c + 1] * cols[c][i];
+    fitted[i] = yhat;
+    sse += (y[i] - yhat) ** 2;
+    sst += (y[i] - my) ** 2;
+  }
+  return { coef, fitted, r2: 1 - sse / sst };
+}
+function corr(a, b) {
+  const n = a.length;
+  let ma = 0, mb = 0;
+  for (let i = 0; i < n; i++) { ma += a[i]; mb += b[i]; }
+  ma /= n; mb /= n;
+  let sxy = 0, sxx = 0, syy = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = a[i] - ma, dy = b[i] - mb;
+    sxy += dx * dy; sxx += dx * dx; syy += dy * dy;
+  }
+  return sxy / Math.sqrt(sxx * syy);
+}
+function products(a, b) {
+  const n = a.length;
+  let ma = 0, mb = 0;
+  for (let i = 0; i < n; i++) { ma += a[i]; mb += b[i]; }
+  ma /= n; mb /= n;
+  let sxx = 0, syy = 0;
+  for (let i = 0; i < n; i++) { sxx += (a[i] - ma) ** 2; syy += (b[i] - mb) ** 2; }
+  const sx = Math.sqrt(sxx / n), sy = Math.sqrt(syy / n);
+  const out = Array(n);
+  for (let i = 0; i < n; i++) out[i] = ((a[i] - ma) / sx) * ((b[i] - mb) / sy);
+  return out;
+}
+function padded(arr, p = 0.08) {
+  let lo = Infinity, hi = -Infinity;
+  for (const v of arr) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  const d = hi - lo || 1;
+  return [lo - d * p, hi + d * p];
+}
+function dataMin(arr) {
+  let lo = Infinity, hi = -Infinity;
+  for (const v of arr) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  return [lo, hi];
+}
+function symRange(arr, pad = 0.15) {
+  let m = 0;
+  for (const v of arr) m = Math.max(m, Math.abs(v));
+  const d = m * (1 + pad) || 1;
+  return [-d, d];
+}
+function mean(arr) {
+  let s = 0;
+  for (const v of arr) s += v;
+  return s / arr.length;
+}
+
+function build(kind) {
+  let x, y, z, xl, yl, zl, slices, hi;
+  if (kind === "phone") {
+    x = CLASS.screen_time; y = CLASS.psqi; z = CLASS.depression;
+    xl = "手机"; yl = "睡眠"; zl = "抑郁"; slices = [2, 6, 10]; hi = 86;
+  } else if (kind === "exercise") {
+    x = CLASS.exercise; y = CLASS.psqi; z = CLASS.depression;
+    xl = "锻炼"; yl = "睡眠"; zl = "抑郁"; slices = [2, 6, 10]; hi = 23;
+  } else {
+    x = GEOM.x; y = GEOM.y; z = GEOM.z;
+    xl = "x"; yl = "y"; zl = "z"; slices = [-1, 0, 1]; hi = GEOM.p;
+  }
+  const plane = ols(z, [x, y]);
+  const zx = ols(z, [x]);
+  const zy = ols(z, [y]);
+  const xy = ols(x, [y]);
+  const u = x.map((v, i) => v - xy.fitted[i]);
+  const v = z.map((v, i) => v - zy.fitted[i]);
+  const partialFit = ols(v, [u]);
+  const semiFit = ols(z, [u]);
+  const yx = ols(y, [x]);
+  const [x0, x1] = dataMin(x), [y0, y1] = dataMin(y);
+  const zGrid = [];
+  for (let i = 0; i <= 8; i++) for (let j = 0; j <= 8; j++) {
+    const xv = x0 + (x1 - x0) * i / 8, yv = y0 + (y1 - y0) * j / 8;
+    zGrid.push(plane.coef[0] + plane.coef[1] * xv + plane.coef[2] * yv);
+  }
+  const rx = padded(x), ry = padded(y), rz = padded(z.concat(zGrid));
+  return {
+    kind, x, y, z, xl, yl, zl, slices, hi, n: x.length,
+    plane, zx, zy, xy, yx, u, v, partialFit, semiFit,
+    rx, ry, rz, x0, x1, y0, y1,
+    mx: mean(x), my: mean(y), mz: mean(z),
+    r: {
+      xy: corr(x, y), xz: corr(x, z), yz: corr(y, z),
+      partial: corr(u, v), semi: corr(u, z),
+    },
+    prod: { xy: products(x, y), xz: products(x, z), yz: products(y, z) },
+  };
+}
+
+let kind = "phone";
+let model = build(kind);
+let step = "cloud";
+let face = "xz";
+let playing = false;
+let playTimer = 0;
+const view = { elev: HOME.elev, azim: HOME.azim, zoom: 1 };
+const goal = {
+  elev: HOME.elev, azim: HOME.azim, spin: 1,
+  rays: 0, plane: 0, stems: 0, slices: 0, peel: 0,
+  partial: 0, semi: 0, line: 0, bars: 0, panel: 0,
+};
+const now = { ...goal, elev: view.elev, azim: view.azim };
+
+function project(nx, ny, nz, elev, azim) {
+  const e = elev * Math.PI / 180, a = azim * Math.PI / 180;
+  const x1 = nx * Math.cos(a) - ny * Math.sin(a);
+  const y1 = nx * Math.sin(a) + ny * Math.cos(a);
+  const z2 = y1 * Math.sin(e) + nz * Math.cos(e);
+  const y2 = y1 * Math.cos(e) - nz * Math.sin(e);
+  return { sx: x1, sy: -z2, depth: y2 };
+}
+
+function applyStep(id, keepCamera) {
+  step = id;
+  const faceCam = OBLIQUE[face];
+  const base = {
+    spin: 0, rays: 0, plane: 0, stems: 0, slices: 0, peel: 0,
+    partial: 0, semi: 0, line: 0, bars: 0, panel: 0,
+    elev: HOME.elev, azim: HOME.azim,
+  };
+  if (id === "cloud") Object.assign(goal, base, { spin: 1 });
+  if (id === "project") Object.assign(goal, base, faceCam, { rays: 1, panel: 1 });
+  if (id === "corr") Object.assign(goal, base, faceCam, { rays: 1, panel: 1, line: 1, bars: 1 });
+  if (id === "plane") Object.assign(goal, base, { plane: 1, stems: 1 });
+  if (id === "slice") Object.assign(goal, base, FLAT.xz, { plane: 1, slices: 1, panel: 1 });
+  if (id === "peel") Object.assign(goal, base, { peel: 1, panel: 1 });
+  if (id === "partial") Object.assign(goal, base, { plane: 0.45, slices: 0.85, partial: 1, panel: 1 });
+  if (id === "semi") Object.assign(goal, base, { plane: 0.4, slices: 0.7, partial: 1, semi: 1, panel: 1 });
+  if (keepCamera) {
+    goal.elev = view.elev;
+    goal.azim = view.azim;
+    goal.spin = 0;
+  }
+  $("faces").hidden = !(id === "project" || id === "corr");
+  $("main").classList.toggle("show2", goal.panel > 0);
+  document.querySelectorAll("#steps button").forEach((b) => b.classList.toggle("on", b.dataset.step === id));
+  document.querySelectorAll("#faces button").forEach((b) => b.classList.toggle("on", b.dataset.face === face));
+}
+
+function setKind(k) {
+  kind = k;
+  model = build(k);
+  document.querySelectorAll("#sets button").forEach((b) => b.classList.toggle("on", b.dataset.kind === k));
+  applyStep(step, true);
+}
+
+function chooseFace(f) {
+  face = f;
+  applyStep(step);
+}
+
+STEPS.forEach(([id, name]) => {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.dataset.step = id;
+  b.textContent = name;
+  b.onclick = () => { stopPlay(); applyStep(id); };
+  $("steps").appendChild(b);
+});
+[["phone", "手机"], ["exercise", "锻炼"], ["geom", "几何"]].forEach(([id, name]) => {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.dataset.kind = id;
+  b.textContent = name;
+  b.onclick = () => setKind(id);
+  $("sets").appendChild(b);
+});
+[["xy", () => model.xl + "·" + model.yl], ["xz", () => model.xl + "·" + model.zl], ["yz", () => model.yl + "·" + model.zl]].forEach(([id, label]) => {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.dataset.face = id;
+  b.onclick = () => chooseFace(id);
+  b._label = label;
+  $("faces").appendChild(b);
+});
+function refreshFaceLabels() {
+  $("faces").querySelectorAll("button").forEach((b) => { b.textContent = b._label(); });
+}
+
+const c3 = $("c3"), c2 = $("c2");
+const screenPts = [];
+let dragging = false, moved = 0, lastX = 0, lastY = 0;
+
+function localPoint(e, canvas) {
+  const r = canvas.getBoundingClientRect();
+  return { x: e.clientX - r.left, y: e.clientY - r.top };
+}
+c3.addEventListener("pointerdown", (e) => {
+  dragging = true; moved = 0;
+  lastX = e.clientX; lastY = e.clientY;
+  goal.spin = 0;
+  c3.setPointerCapture(e.pointerId);
+});
+c3.addEventListener("pointermove", (e) => {
+  if (!dragging) return;
+  const dx = e.clientX - lastX, dy = e.clientY - lastY;
+  moved += Math.abs(dx) + Math.abs(dy);
+  lastX = e.clientX; lastY = e.clientY;
+  view.azim -= dx * 0.45;
+  view.elev = clamp(view.elev - dy * 0.35, -180, -20);
+  goal.azim = view.azim;
+  goal.elev = view.elev;
+});
+c3.addEventListener("pointerup", (e) => {
+  dragging = false;
+  if (moved < 5) pick3(localPoint(e, c3));
+});
+c3.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  view.zoom = clamp(view.zoom * (e.deltaY > 0 ? 0.92 : 1.08), 0.65, 2.4);
+}, { passive: false });
+c3.addEventListener("dblclick", () => { view.zoom = 1; applyStep(step); });
+c2.addEventListener("pointerdown", (e) => pick2(localPoint(e, c2)));
+
+function pick3(p) {
+  let best = -1, bd = 16;
+  for (const s of screenPts) {
+    const d = Math.hypot(s.x - p.x, s.y - p.y);
+    if (d < bd) { bd = d; best = s.i; }
+  }
+  if (best >= 0) model.hi = best;
+}
+function pick2(p) {
+  let best = -1, bd = 16;
+  for (const s of hit2) {
+    const d = Math.hypot(s.x - p.x, s.y - p.y);
+    if (d < bd) { bd = d; best = s.i; }
+  }
+  if (best >= 0) model.hi = best;
+}
+const hit2 = [];
+
+function stopPlay() {
+  playing = false;
+  clearTimeout(playTimer);
+  $("play").classList.remove("on");
+  $("play").textContent = "播放";
+}
+$("play").onclick = () => {
+  if (playing) { stopPlay(); return; }
+  playing = true;
+  $("play").classList.add("on");
+  $("play").textContent = "暂停";
+  const order = STEPS.map((s) => s[0]);
+  let i = order.indexOf(step);
+  if (i < 0 || i === order.length - 1) i = -1;
+  const advance = () => {
+    if (!playing) return;
+    i += 1;
+    if (i >= order.length) { stopPlay(); return; }
+    applyStep(order[i]);
+    playTimer = setTimeout(advance, 3400);
+  };
+  advance();
+};
+
+addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowRight" && e.key !== "ArrowLeft" && e.key !== " ") return;
+  e.preventDefault();
+  if (e.key === " ") { $("play").click(); return; }
+  stopPlay();
+  const order = STEPS.map((s) => s[0]);
+  let i = order.indexOf(step) + (e.key === "ArrowRight" ? 1 : -1);
+  i = clamp(i, 0, order.length - 1);
+  applyStep(order[i]);
+});
+
+const params = new URLSearchParams(location.search);
+if (params.get("data")) kind = params.get("data");
+if (params.get("face")) face = params.get("face");
+model = build(kind);
+applyStep(params.get("step") || "cloud");
+document.querySelectorAll("#sets button").forEach((b) => b.classList.toggle("on", b.dataset.kind === kind));
+refreshFaceLabels();
+
+function fit(canvas) {
+  const r = canvas.getBoundingClientRect();
+  const dpr = devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(r.width * dpr));
+  const h = Math.max(1, Math.round(r.height * dpr));
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  return { w: r.width, h: r.height, dpr };
+}
+
+function eqText() {
+  const [b0, bx, by] = model.plane.coef;
+  const t = (b, name) => (b < 0 ? " − " : " + ") + Math.abs(b).toFixed(2) + " " + name;
+  return model.zl + " = " + b0.toFixed(2) + t(bx, model.xl) + t(by, model.yl);
+}
+
+function draw3d() {
+  const box = fit(c3);
+  const ctx = c3.getContext("2d");
+  ctx.setTransform(box.dpr, 0, 0, box.dpr, 0, 0);
+  const w = box.w, h = box.h;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = "#f8fafc";
+  ctx.fillRect(0, 0, w, h);
+  const cx = w * 0.5, cy = h * 0.52;
+  const scale = Math.min(w, h) * 0.36 * view.zoom;
+  const N = {
+    x: (v) => (v - model.rx[0]) / (model.rx[1] - model.rx[0]) * 2 - 1,
+    y: (v) => (v - model.ry[0]) / (model.ry[1] - model.ry[0]) * 2 - 1,
+    z: (v) => (v - model.rz[0]) / (model.rz[1] - model.rz[0]) * 2 - 1,
+  };
+  function W(nx, ny, nz) {
+    const p = project(nx, ny, nz, now.elev, now.azim);
+    return { x: cx + p.sx * scale, y: cy - p.sy * scale, z: p.depth };
+  }
+  const P = (x, y, z) => W(N.x(x), N.y(y), N.z(z));
+
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.strokeStyle = "#e8eef3";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  const C = {};
+  for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) {
+    C[`${x},${y},${z}`] = W(x, y, z);
+  }
+  function seg(a, b) {
+    ctx.moveTo(C[a].x, C[a].y);
+    ctx.lineTo(C[b].x, C[b].y);
+  }
+  for (const x of [-1, 1]) for (const y of [-1, 1]) seg(`${x},${y},-1`, `${x},${y},1`);
+  for (const x of [-1, 1]) for (const z of [-1, 1]) seg(`${x},-1,${z}`, `${x},1,${z}`);
+  for (const y of [-1, 1]) for (const z of [-1, 1]) seg(`-1,${y},${z}`, `1,${y},${z}`);
+  ctx.stroke();
+
+  function axis(axisName, color, ticks, map) {
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.9;
+    ctx.lineWidth = 1.6;
+    const a = map(ticks.lo), b = map(ticks.hiEdge);
+    const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1;
+    if (L < 40) { ctx.globalAlpha = 1; return; }
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.font = `600 16px ${FONT}`;
+    const lx = b.x + dx / L * 20, ly = b.y + dy / L * 20;
+    const tw = ctx.measureText(axisName).width;
+    ctx.fillStyle = "rgba(248,250,252,0.88)";
+    ctx.fillRect(lx - tw / 2 - 4, ly - 11, tw + 8, 22);
+    ctx.fillStyle = color;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(axisName, lx, ly);
+    ctx.font = `13px ${FONT}`;
+    ctx.fillStyle = COL.muted;
+    const span = ticks.hiEdge - ticks.lo || 1;
+    for (const t of ticks.values) {
+      if (t < ticks.lo + span * 0.12) continue;
+      const p = map(t);
+      ctx.fillText(tickText(t), p.x + (-dy / L) * 14, p.y + (dx / L) * 14);
+    }
+  }
+  const xt = niceTicks(model.rx[0], model.rx[1], 3);
+  const yt = niceTicks(model.ry[0], model.ry[1], 3);
+  const zt = niceTicks(model.rz[0], model.rz[1], 3);
+  axis(model.xl, COL.blue, { lo: model.rx[0], hiEdge: model.rx[1], values: xt }, (v) => W(N.x(v), -1, -1));
+  axis(model.yl, COL.teal, { lo: model.ry[0], hiEdge: model.ry[1], values: yt }, (v) => W(-1, N.y(v), -1));
+  axis(model.zl, COL.purple, { lo: model.rz[0], hiEdge: model.rz[1], values: zt }, (v) => W(-1, -1, N.z(v)));
+
+  if (now.rays > 0.02) {
+    const t = now.rays;
+    ctx.globalAlpha = 0.16 * t;
+    let quad;
+    if (face === "xz") quad = [[model.x0, model.ry[0], model.rz[0]], [model.x1, model.ry[0], model.rz[0]], [model.x1, model.ry[0], model.rz[1]], [model.x0, model.ry[0], model.rz[1]]];
+    if (face === "xy") quad = [[model.x0, model.y0, model.rz[0]], [model.x1, model.y0, model.rz[0]], [model.x1, model.y1, model.rz[0]], [model.x0, model.y1, model.rz[0]]];
+    if (face === "yz") quad = [[model.rx[0], model.y0, model.rz[0]], [model.rx[0], model.y1, model.rz[0]], [model.rx[0], model.y1, model.rz[1]], [model.rx[0], model.y0, model.rz[1]]];
+    ctx.beginPath();
+    quad.forEach((q, i) => {
+      const p = P(q[0], q[1], q[2]);
+      if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+    });
+    ctx.closePath();
+    ctx.fillStyle = "#b7d4cf";
+    ctx.fill();
+    for (let i = 0; i < model.n; i++) {
+      const x = model.x[i], y = model.y[i], z = model.z[i];
+      let sx = x, sy = y, sz = z;
+      if (face === "xz") sy = y + (model.ry[0] - y) * t;
+      if (face === "xy") sz = z + (model.rz[0] - z) * t;
+      if (face === "yz") sx = x + (model.rx[0] - x) * t;
+      const a = P(x, y, z), b = P(sx, sy, sz);
+      const hot = i === model.hi;
+      ctx.globalAlpha = hot ? 0.95 : 0.13 * t;
+      ctx.strokeStyle = hot ? COL.orange : COL.teal;
+      ctx.lineWidth = hot ? 2.4 : 1;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      if (hot) {
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = COL.orange;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, 4.5, 0, 7);
+        ctx.fill();
+      }
+    }
+    if (now.line > 0.25) {
+      const pair = facePair();
+      const a0 = Math.min(...pair.a), a1 = Math.max(...pair.a);
+      ctx.globalAlpha = Math.min(1, now.line);
+      ctx.strokeStyle = COL.ink;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      for (let k = 0; k <= 24; k++) {
+        const av = a0 + (a1 - a0) * k / 24;
+        const bv = pair.fit.coef[0] + pair.fit.coef[1] * av;
+        const p = face === "xz" ? P(av, model.ry[0], bv)
+          : face === "xy" ? P(av, bv, model.rz[0])
+          : P(model.rx[0], av, bv);
+        if (k === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+      }
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  if (now.plane > 0.02) {
+    const g = 11;
+    const tris = [];
+    for (let i = 0; i < g; i++) for (let j = 0; j < g; j++) {
+      const xa = model.x0 + (model.x1 - model.x0) * i / g;
+      const xb = model.x0 + (model.x1 - model.x0) * (i + 1) / g;
+      const ya = model.y0 + (model.y1 - model.y0) * j / g;
+      const yb = model.y0 + (model.y1 - model.y0) * (j + 1) / g;
+      const zAt = (xv, yv) => model.plane.coef[0] + model.plane.coef[1] * xv + model.plane.coef[2] * yv;
+      const pts = [[xa, ya], [xb, ya], [xb, yb], [xa, yb]].map(([xv, yv]) => P(xv, yv, zAt(xv, yv)));
+      const depth = (pts[0].z + pts[1].z + pts[2].z + pts[3].z) / 4;
+      tris.push({ pts, depth });
+    }
+    tris.sort((a, b) => b.depth - a.depth);
+    const [pr, pg, pb] = COL.plane;
+    ctx.fillStyle = `rgba(${pr},${pg},${pb},${0.38 * now.plane})`;
+    ctx.strokeStyle = `rgba(40,89,120,${0.28 * now.plane})`;
+    ctx.lineWidth = 0.6;
+    for (const t of tris) {
+      ctx.beginPath();
+      t.pts.forEach((p, i) => { if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  if (now.slices > 0.02) {
+    ctx.globalAlpha = now.slices;
+    ctx.lineWidth = 2.4;
+    model.slices.forEach((yv, k) => {
+      ctx.strokeStyle = COL.slices[k];
+      ctx.beginPath();
+      for (let i = 0; i <= 28; i++) {
+        const xv = model.x0 + (model.x1 - model.x0) * i / 28;
+        const zv = model.plane.coef[0] + model.plane.coef[1] * xv + model.plane.coef[2] * yv;
+        const p = P(xv, yv, zv);
+        if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+      }
+      ctx.stroke();
+    });
+    ctx.setLineDash([5, 4]);
+    ctx.strokeStyle = COL.blue;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    for (let i = 0; i <= 28; i++) {
+      const xv = model.x0 + (model.x1 - model.x0) * i / 28;
+      const zv = model.zx.coef[0] + model.zx.coef[1] * xv;
+      const p = P(xv, model.my, zv);
+      if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+  }
+
+  if (now.stems > 0.02) {
+    ctx.lineWidth = 1;
+    for (let i = 0; i < model.n; i++) {
+      const z1 = model.z[i];
+      const z0 = z1 + (model.plane.fitted[i] - z1) * now.stems;
+      const a = P(model.x[i], model.y[i], z1);
+      const b = P(model.x[i], model.y[i], z0);
+      ctx.strokeStyle = i === model.hi ? COL.orange : COL.blue;
+      ctx.globalAlpha = i === model.hi ? 0.95 : 0.18;
+      ctx.lineWidth = i === model.hi ? 2.4 : 1;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  if (now.peel > 0.02) {
+    const i = model.hi;
+    const t = now.peel;
+    const x = model.x[i], y = model.y[i], z = model.z[i];
+    const xh = x + (model.xy.fitted[i] - x) * t;
+    const zh = z + (model.zy.fitted[i] - z) * t;
+    const p = P(x, y, z), px = P(xh, y, z), pz = P(x, y, zh);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = COL.teal;
+    ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(px.x, px.y); ctx.stroke();
+    ctx.strokeStyle = COL.purple;
+    ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(pz.x, pz.y); ctx.stroke();
+  }
+
+  screenPts.length = 0;
+  const order = [];
+  for (let i = 0; i < model.n; i++) {
+    if (i === model.hi) continue;
+    order.push({ i, p: P(model.x[i], model.y[i], model.z[i]) });
+  }
+  order.sort((a, b) => b.p.z - a.p.z);
+  const rad = model.n > 140 ? 3.3 : 4.3;
+  const fade = now.slices > 0.4 || now.plane > 0.4 ? 0.55 : 0.8;
+  for (const o of order) {
+    screenPts.push({ i: o.i, x: o.p.x, y: o.p.y });
+    ctx.beginPath();
+    ctx.fillStyle = COL.blue;
+    ctx.globalAlpha = fade;
+    ctx.arc(o.p.x, o.p.y, rad, 0, 7);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  const hp = P(model.x[model.hi], model.y[model.hi], model.z[model.hi]);
+  screenPts.push({ i: model.hi, x: hp.x, y: hp.y });
+  ctx.beginPath();
+  ctx.fillStyle = COL.orange;
+  ctx.strokeStyle = "#fff";
+  ctx.lineWidth = 2;
+  ctx.arc(hp.x, hp.y, 8, 0, 7);
+  ctx.fill();
+  ctx.stroke();
+
+  if (step === "cloud" || step === "plane" || step === "peel") {
+    const label = `${tickText(model.x[model.hi])}  ${tickText(model.y[model.hi])}  ${tickText(model.z[model.hi])}`;
+    ctx.font = `600 14px ${FONT}`;
+    ctx.fillStyle = COL.orange;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "bottom";
+    ctx.fillText(label, hp.x + 12, hp.y - 10);
+  }
+
+  if (now.plane > 0.55 && step === "plane") {
+    ctx.globalAlpha = Math.min(1, (now.plane - 0.55) / 0.4);
+    tag(ctx, 16, 26, eqText(), COL.ink);
+    ctx.globalAlpha = 1;
+  }
+}
+
+function plotArea(ctx, area, xr, yr, xlab, ylab) {
+  const m = { l: 54, r: 16, t: 30, b: 40 };
+  const X = (v) => area.x + m.l + (v - xr[0]) / (xr[1] - xr[0]) * (area.w - m.l - m.r);
+  const Y = (v) => area.y + m.t + (yr[1] - v) / (yr[1] - yr[0]) * (area.h - m.t - m.b);
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(X(xr[0]), Y(yr[0]));
+  ctx.lineTo(X(xr[1]), Y(yr[0]));
+  ctx.moveTo(X(xr[0]), Y(yr[0]));
+  ctx.lineTo(X(xr[0]), Y(yr[1]));
+  ctx.stroke();
+  ctx.font = `13px ${FONT}`;
+  ctx.fillStyle = COL.muted;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  for (const t of niceTicks(xr[0], xr[1], 4)) {
+    if (t < xr[0] + (xr[1] - xr[0]) * 0.02 || t > xr[1] - (xr[1] - xr[0]) * 0.02) continue;
+    ctx.fillText(tickText(t), X(t), Y(yr[0]) + 6);
+  }
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  for (const t of niceTicks(yr[0], yr[1], 4)) {
+    if (t < yr[0] + (yr[1] - yr[0]) * 0.03 || t > yr[1] - (yr[1] - yr[0]) * 0.03) continue;
+    ctx.fillText(tickText(t), X(xr[0]) - 8, Y(t));
+  }
+  ctx.font = `600 15px ${FONT}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "bottom";
+  ctx.fillStyle = COL.ink;
+  ctx.fillText(xlab, area.x + (m.l + area.w - m.r) / 2, area.y + area.h - 4);
+  ctx.save();
+  ctx.translate(area.x + 16, area.y + (m.t + area.h - m.b) / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillText(ylab, 0, 0);
+  ctx.restore();
+  return { X, Y, m };
+}
+
+function dots(ctx, X, Y, xs, ys, color) {
+  hit2.length = 0;
+  ctx.fillStyle = color || COL.blue;
+  for (let i = 0; i < xs.length; i++) {
+    if (i === model.hi) continue;
+    const x = X(xs[i]), y = Y(ys[i]);
+    hit2.push({ i, x, y });
+    ctx.globalAlpha = 0.45;
+    ctx.beginPath();
+    ctx.arc(x, y, 3.6, 0, 7);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  const x = X(xs[model.hi]), y = Y(ys[model.hi]);
+  hit2.push({ i: model.hi, x, y });
+  ctx.beginPath();
+  ctx.fillStyle = COL.orange;
+  ctx.strokeStyle = "#fff";
+  ctx.lineWidth = 1.6;
+  ctx.arc(x, y, 6.5, 0, 7);
+  ctx.fill();
+  ctx.stroke();
+  return { x, y };
+}
+
+function clipPlot(ctx, area, sc) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(area.x + sc.m.l, area.y + sc.m.t, area.w - sc.m.l - sc.m.r, area.h - sc.m.t - sc.m.b);
+  ctx.clip();
+}
+
+function drawLine(ctx, sc, xr, coef, color, width, dash) {
+  const x0 = xr[0], x1 = xr[1];
+  const y0 = coef[0] + coef[1] * x0, y1 = coef[0] + coef[1] * x1;
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  if (dash) ctx.setLineDash(dash);
+  ctx.beginPath();
+  ctx.moveTo(sc.X(x0), sc.Y(y0));
+  ctx.lineTo(sc.X(x1), sc.Y(y1));
+  ctx.stroke();
+  ctx.restore();
+}
+
+function tag(ctx, x, y, text, color, anchor) {
+  ctx.font = `600 14px ${FONT}`;
+  const w = ctx.measureText(text).width;
+  const align = anchor || "left";
+  const left = align === "right" ? x - w : align === "center" ? x - w / 2 : x;
+  ctx.fillStyle = "rgba(255,255,255,0.9)";
+  ctx.fillRect(left - 3, y - 10, w + 6, 20);
+  ctx.fillStyle = color;
+  ctx.textAlign = align;
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, x, y);
+}
+
+function facePair() {
+  if (face === "xy") return { a: model.x, b: model.y, al: model.xl, bl: model.yl, r: model.r.xy, prod: model.prod.xy, fit: model.yx, ma: model.mx, mb: model.my };
+  if (face === "yz") return { a: model.y, b: model.z, al: model.yl, bl: model.zl, r: model.r.yz, prod: model.prod.yz, fit: model.zy, ma: model.my, mb: model.mz };
+  return { a: model.x, b: model.z, al: model.xl, bl: model.zl, r: model.r.xz, prod: model.prod.xz, fit: model.zx, ma: model.mx, mb: model.mz };
+}
+
+function drawFace(ctx, w, h) {
+  const pair = facePair();
+  const strip = step === "corr" ? 132 : 0;
+  const area = { x: 0, y: 0, w, h: h - strip };
+  const xr = padded(pair.a, 0.08), yr = padded(pair.b, 0.1);
+  const sc = plotArea(ctx, area, xr, yr, pair.al, pair.bl);
+  if (now.line > 0.05) {
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, now.line);
+    clipPlot(ctx, area, sc);
+    drawLine(ctx, sc, xr, pair.fit.coef, COL.ink, 2.2);
+    ctx.restore();
+  }
+  if (now.bars > 0.08) {
+    ctx.save();
+    ctx.globalAlpha = 0.9;
+    ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = "#94a3b8";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(sc.X(pair.ma), sc.Y(yr[0])); ctx.lineTo(sc.X(pair.ma), sc.Y(yr[1]));
+    ctx.moveTo(sc.X(xr[0]), sc.Y(pair.mb)); ctx.lineTo(sc.X(xr[1]), sc.Y(pair.mb));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const hx = pair.a[model.hi], hy = pair.b[model.hi];
+    ctx.globalAlpha = 0.16;
+    ctx.fillStyle = COL.orange;
+    ctx.fillRect(Math.min(sc.X(pair.ma), sc.X(hx)), Math.min(sc.Y(pair.mb), sc.Y(hy)), Math.abs(sc.X(hx) - sc.X(pair.ma)), Math.abs(sc.Y(hy) - sc.Y(pair.mb)));
+    ctx.restore();
+  }
+  dots(ctx, sc.X, sc.Y, pair.a, pair.b);
+  ctx.globalAlpha = Math.min(1, 0.35 + now.line);
+  tag(ctx, area.x + sc.m.l + 10, area.y + sc.m.t + 16, "r = " + fnum(pair.r, 3), COL.ink);
+  ctx.globalAlpha = 1;
+  if (strip && now.bars > 0.02) drawProducts(ctx, pair, w, h, strip);
+}
+
+function drawProducts(ctx, pair, w, h, strip) {
+  const prods = pair.prod;
+  const order = prods.map((v, i) => ({ v, i })).sort((a, b) => a.v - b.v);
+  const abs = prods.map((v) => Math.abs(v)).sort((a, b) => a - b);
+  const max = Math.max(1.1, abs[Math.floor(abs.length * 0.94)] || 1);
+  const top = h - strip + 16, bot = h - 14, mid = (top + bot) / 2;
+  const left = 54, right = w - 16;
+  const slot = (right - left) / order.length;
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(left, mid); ctx.lineTo(right, mid); ctx.stroke();
+  const grow = Math.min(1, now.bars);
+  const room = mid - top - 4;
+  for (let k = 0; k < order.length; k++) {
+    const { v, i } = order[k];
+    const x = left + slot * k;
+    const bh = Math.min(room, (Math.abs(v) / max) * room) * grow;
+    ctx.fillStyle = i === model.hi ? COL.orange : (v >= 0 ? COL.blue : "#c0846a");
+    ctx.globalAlpha = i === model.hi ? 1 : 0.8;
+    ctx.fillRect(x, v >= 0 ? mid - bh : mid, Math.max(slot - 0.4, 0.8), bh);
+  }
+  ctx.globalAlpha = 1;
+  const meanP = prods.reduce((s, v) => s + v, 0) / prods.length;
+  const my = mid - clamp(meanP / max, -1, 1) * room;
+  ctx.strokeStyle = COL.orange;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(left, my); ctx.lineTo(right, my); ctx.stroke();
+  tag(ctx, right - 2, my - 12, "r = " + fnum(pair.r, 3), COL.orange, "right");
+}
+
+function drawSlice(ctx, w, h) {
+  const area = { x: 0, y: 0, w, h };
+  const xr = padded(model.x, 0.08);
+  const ys = model.z.slice();
+  for (const yv of model.slices) {
+    ys.push(model.plane.coef[0] + model.plane.coef[1] * model.x0 + model.plane.coef[2] * yv);
+    ys.push(model.plane.coef[0] + model.plane.coef[1] * model.x1 + model.plane.coef[2] * yv);
+  }
+  const yr = padded(ys, 0.1);
+  const sc = plotArea(ctx, area, xr, yr, model.xl, model.zl);
+  clipPlot(ctx, area, sc);
+  ctx.globalAlpha = Math.min(1, now.slices);
+  model.slices.forEach((yv, k) => {
+    const coef = [model.plane.coef[0] + model.plane.coef[2] * yv, model.plane.coef[1]];
+    drawLine(ctx, sc, xr, coef, COL.slices[k], 2.4);
+  });
+  drawLine(ctx, sc, xr, model.zx.coef, COL.blue, 1.8, [6, 4]);
+  ctx.restore();
+  dots(ctx, sc.X, sc.Y, model.x, model.z);
+  ctx.font = `600 14px ${FONT}`;
+  model.slices.forEach((yv, k) => {
+    const coef = [model.plane.coef[0] + model.plane.coef[2] * yv, model.plane.coef[1]];
+    const xv = model.x1;
+    const yvLine = coef[0] + coef[1] * xv;
+    tag(ctx, sc.X(xv) - 6, sc.Y(yvLine) - 12, fnum(model.plane.coef[1], 2), COL.slices[k], "right");
+    tag(ctx, sc.X(model.x0) + 8, sc.Y(coef[0] + coef[1] * model.x0) - 12, model.yl + " = " + tickText(yv), COL.slices[k]);
+  });
+  const sEnd = model.zx.coef[0] + model.zx.coef[1] * model.x1;
+  tag(ctx, sc.X(model.x1) - 6, sc.Y(sEnd) + 14, fnum(model.zx.coef[1], 2), COL.blue, "right");
+  const hx = model.x[model.hi], hz = model.z[model.hi];
+  const px = sc.X(hx);
+  const rightSide = px > area.x + area.w * 0.62;
+  tag(ctx, rightSide ? px - 8 : px + 10, sc.Y(hz) - 14, model.yl + " " + tickText(model.y[model.hi]), COL.orange, rightSide ? "right" : "left");
+}
+
+function drawPeel(ctx, w, h) {
+  const gap = 8;
+  const hh = (h - gap) / 2;
+  drawOnePeel(ctx, { x: 0, y: 0, w, h: hh }, model.y, model.x, model.yl, model.xl, model.xy, COL.teal);
+  hitSave();
+  drawOnePeel(ctx, { x: 0, y: hh + gap, w, h: hh - 4 }, model.y, model.z, model.yl, model.zl, model.zy, COL.purple);
+  hitMerge();
+}
+let holdHits = [];
+function hitSave() { holdHits = hit2.splice(0, hit2.length); }
+function hitMerge() { hit2.push(...holdHits); }
+
+function drawOnePeel(ctx, area, xs, ys, xl, yl, fit, color) {
+  const xr = padded(xs, 0.08), yr = padded(ys, 0.1);
+  const sc = plotArea(ctx, area, xr, yr, xl, yl);
+  clipPlot(ctx, area, sc);
+  ctx.globalAlpha = 0.2 * now.peel;
+  ctx.strokeStyle = COL.blue;
+  ctx.lineWidth = 1;
+  for (let i = 0; i < model.n; i++) {
+    const y1 = ys[i];
+    const y0 = y1 + (fit.fitted[i] - y1) * now.peel;
+    ctx.beginPath();
+    ctx.moveTo(sc.X(xs[i]), sc.Y(y1));
+    ctx.lineTo(sc.X(xs[i]), sc.Y(y0));
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  drawLine(ctx, sc, xr, fit.coef, COL.ink, 2);
+  const i = model.hi;
+  const y1 = ys[i], y0 = y1 + (fit.fitted[i] - y1) * now.peel;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(sc.X(xs[i]), sc.Y(y1));
+  ctx.lineTo(sc.X(xs[i]), sc.Y(y0));
+  ctx.stroke();
+  ctx.restore();
+  dots(ctx, sc.X, sc.Y, xs, ys);
+  const resid = (y1 - fit.fitted[i]) * now.peel;
+  tag(ctx, sc.X(xs[i]) + 8, (sc.Y(y1) + sc.Y(y0)) / 2, fnum(resid, 2), color);
+}
+
+function drawPartial(ctx, w, h) {
+  const area = { x: 0, y: 0, w, h };
+  const xr = symRange(model.u), yr = symRange(model.v);
+  const sc = plotArea(ctx, area, xr, yr, model.xl + "⊥", model.zl + "⊥");
+  crossZero(ctx, sc, xr, yr);
+  clipPlot(ctx, area, sc);
+  ctx.globalAlpha = Math.min(1, now.partial);
+  drawLine(ctx, sc, xr, model.partialFit.coef, COL.ink, 2.2);
+  const i = model.hi;
+  ctx.setLineDash([4, 3]);
+  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = COL.teal;
+  ctx.beginPath();
+  ctx.moveTo(sc.X(0), sc.Y(model.v[i]));
+  ctx.lineTo(sc.X(model.u[i]), sc.Y(model.v[i]));
+  ctx.stroke();
+  ctx.strokeStyle = COL.purple;
+  ctx.beginPath();
+  ctx.moveTo(sc.X(model.u[i]), sc.Y(0));
+  ctx.lineTo(sc.X(model.u[i]), sc.Y(model.v[i]));
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+  dots(ctx, sc.X, sc.Y, model.u, model.v);
+  tag(ctx, area.x + sc.m.l + 8, area.y + sc.m.t + 16, "r = " + fnum(model.r.partial, 3), COL.ink);
+  tag(ctx, area.x + area.w - sc.m.r - 8, area.y + sc.m.t + 16, fnum(model.partialFit.coef[1], 2), COL.purple, "right");
+}
+
+function crossZero(ctx, sc, xr, yr) {
+  if (xr[0] < 0 && xr[1] > 0 && yr[0] < 0 && yr[1] > 0) {
+    ctx.strokeStyle = "#e2e8f0";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(sc.X(0), sc.Y(yr[0])); ctx.lineTo(sc.X(0), sc.Y(yr[1]));
+    ctx.moveTo(sc.X(xr[0]), sc.Y(0)); ctx.lineTo(sc.X(xr[1]), sc.Y(0));
+    ctx.stroke();
+  }
+}
+
+function drawSemi(ctx, w, h) {
+  const barH = 78, gap = 6;
+  const ph = (h - barH - gap) / 2;
+  const top = { x: 0, y: 0, w, h: ph };
+  const bot = { x: 0, y: ph + 2, w, h: ph };
+  const xr = symRange(model.u);
+  const yr1 = symRange(model.v);
+  const yr2 = padded(model.z, 0.1);
+  const sc1 = plotArea(ctx, top, xr, yr1, model.xl + "⊥", model.zl + "⊥");
+  crossZero(ctx, sc1, xr, yr1);
+  clipPlot(ctx, top, sc1);
+  drawLine(ctx, sc1, xr, model.partialFit.coef, COL.ink, 2);
+  ctx.restore();
+  dots(ctx, sc1.X, sc1.Y, model.u, model.v);
+  const hitsTop = hit2.splice(0, hit2.length);
+  tag(ctx, top.x + sc1.m.l + 8, top.y + sc1.m.t + 14, "r = " + fnum(model.r.partial, 3), COL.ink);
+  tag(ctx, top.x + top.w - sc1.m.r - 6, top.y + sc1.m.t + 14, fnum(model.plane.coef[1], 2), COL.purple, "right");
+
+  const sc2 = plotArea(ctx, bot, xr, yr2, model.xl + "⊥", model.zl);
+  clipPlot(ctx, bot, sc2);
+  ctx.globalAlpha = Math.min(1, 0.35 + now.semi);
+  drawLine(ctx, sc2, xr, model.semiFit.coef, COL.ink, 2);
+  ctx.restore();
+  dots(ctx, sc2.X, sc2.Y, model.u, model.z);
+  hit2.push(...hitsTop);
+  tag(ctx, bot.x + sc2.m.l + 8, bot.y + sc2.m.t + 14, "r = " + fnum(model.r.semi, 3), COL.ink);
+  tag(ctx, bot.x + sc2.m.l + 78, bot.y + sc2.m.t + 14, "r² = " + fnum(model.r.semi ** 2, 3), COL.orange);
+  tag(ctx, bot.x + bot.w - sc2.m.r - 6, bot.y + sc2.m.t + 14, fnum(model.semiFit.coef[1], 2), COL.purple, "right");
+  drawBar(ctx, 16, h - barH + 8, w - 32, barH - 16);
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+}
+
+function drawBar(ctx, x, y, w, h) {
+  const r2y = model.zy.r2;
+  const delta = model.plane.r2 - r2y;
+  const maxV = Math.max(0.55, model.plane.r2 + 0.08);
+  const trackY = y + 8;
+  const trackH = 28;
+  roundRect(ctx, x, trackY, w, trackH, 6);
+  ctx.fillStyle = "#eef2f6";
+  ctx.fill();
+  const gw = Math.max(0, r2y / maxV * w);
+  const dw = Math.max(0, delta / maxV * w);
+  ctx.save();
+  roundRect(ctx, x, trackY, w, trackH, 6);
+  ctx.clip();
+  ctx.fillStyle = COL.teal;
+  ctx.fillRect(x, trackY, gw, trackH);
+  ctx.fillStyle = COL.orange;
+  ctx.fillRect(x + gw, trackY, Math.max(dw, delta > 0.0005 ? 3 : 0), trackH);
+  ctx.restore();
+  ctx.font = `600 14px ${FONT}`;
+  ctx.textBaseline = "middle";
+  if (gw > 52) {
+    ctx.fillStyle = "#fff";
+    ctx.textAlign = "center";
+    ctx.fillText(fnum(r2y, 3), x + gw / 2, trackY + trackH / 2);
+  }
+  const inside = dw > 46;
+  ctx.textAlign = inside ? "center" : "left";
+  ctx.fillStyle = inside ? "#fff" : COL.orange;
+  const dxLab = inside ? x + gw + dw / 2 : x + gw + dw + 6;
+  ctx.fillText((delta >= 0 ? "+" : "") + fnum(delta, 3), dxLab, trackY + trackH / 2);
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.font = `13px ${FONT}`;
+  const keyY = trackY + trackH + 8;
+  ctx.fillStyle = COL.teal;
+  ctx.fillRect(x, keyY + 3, 12, 12);
+  ctx.fillStyle = COL.ink;
+  ctx.fillText(model.yl, x + 16, keyY);
+  ctx.fillStyle = COL.orange;
+  ctx.fillRect(x + 78, keyY + 3, 12, 12);
+  ctx.fillStyle = COL.ink;
+  ctx.fillText(model.xl, x + 94, keyY);
+  ctx.fillStyle = COL.muted;
+  ctx.fillText("R²", x + 160, keyY);
+}
+
+function draw2d() {
+  const box = fit(c2);
+  if (box.w < 24) return;
+  const ctx = c2.getContext("2d");
+  ctx.setTransform(box.dpr, 0, 0, box.dpr, 0, 0);
+  ctx.clearRect(0, 0, box.w, box.h);
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, box.w, box.h);
+  hit2.length = 0;
+  if (step === "project" || step === "corr") drawFace(ctx, box.w, box.h);
+  else if (step === "slice") drawSlice(ctx, box.w, box.h);
+  else if (step === "peel") drawPeel(ctx, box.w, box.h);
+  else if (step === "partial") drawPartial(ctx, box.w, box.h);
+  else if (step === "semi") drawSemi(ctx, box.w, box.h);
+}
+
+let last = performance.now();
+function frame(t) {
+  const dt = Math.min(0.05, (t - last) / 1000);
+  last = t;
+  if (goal.spin > 0.5 && !dragging) goal.azim += dt * 16;
+  if (dragging) {
+    now.elev = goal.elev;
+    now.azim = goal.azim;
+  } else {
+    now.elev = dampAngle(now.elev, goal.elev, dt, 4.5);
+    now.azim = dampAngle(now.azim, goal.azim, dt, 4.5);
+  }
+  view.elev = now.elev;
+  view.azim = now.azim;
+  for (const k of ["rays", "plane", "stems", "slices", "peel", "partial", "semi", "line", "bars"]) {
+    now[k] = damp(now[k], goal[k], dt, 5);
+  }
+  refreshFaceLabels();
+  draw3d();
+  draw2d();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+window.go = (id) => applyStep(id);
+window.setData = (k) => setKind(k);
+window.setFace = chooseFace;
+Object.defineProperty(window, "model", { get: () => model });
