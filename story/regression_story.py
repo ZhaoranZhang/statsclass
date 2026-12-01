@@ -5,6 +5,7 @@
 """
 from pathlib import Path
 import json
+import math
 import re
 import numpy as np
 import matplotlib
@@ -32,7 +33,110 @@ plt.rcParams.update({
 })
 
 blue, orange, pale = "#285978", "#c75421", "#82bdd0"
+ink = "#1e293b"
 cut_colors = ["#117888", "#a23d32", "#6c4696"]
+
+
+def log_gamma(x):
+    c = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313,
+         -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6,
+         1.5056327351493116e-7]
+    if x < 0.5:
+        return math.log(math.pi / math.sin(math.pi * x)) - log_gamma(1 - x)
+    x -= 1
+    a = c[0]
+    t = x + 7.5
+    for i in range(1, 9):
+        a += c[i] / (x + i)
+    return 0.5 * math.log(2 * math.pi) + (x + 0.5) * math.log(t) - t + math.log(a)
+
+
+def betacf(a, b, x):
+    maxit, eps, fpmin = 200, 1e-14, 1e-300
+    qab, qap, qam = a + b, a + 1, a - 1
+    c = 1.0
+    d = 1.0 - qab * x / qap
+    if abs(d) < fpmin:
+        d = fpmin
+    d = 1.0 / d
+    h = d
+    for m in range(1, maxit + 1):
+        m2 = 2 * m
+        aa = m * (b - m) * x / ((qam + m2) * (a + m2))
+        d = 1.0 + aa * d
+        if abs(d) < fpmin:
+            d = fpmin
+        c = 1.0 + aa / c
+        if abs(c) < fpmin:
+            c = fpmin
+        d = 1.0 / d
+        h *= d * c
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+        d = 1.0 + aa * d
+        if abs(d) < fpmin:
+            d = fpmin
+        c = 1.0 + aa / c
+        if abs(c) < fpmin:
+            c = fpmin
+        d = 1.0 / d
+        delta = d * c
+        h *= delta
+        if abs(delta - 1.0) < eps:
+            break
+    return h
+
+
+def ibeta(x, a, b):
+    if x <= 0:
+        return 0.0
+    if x >= 1:
+        return 1.0
+    lbt = log_gamma(a + b) - log_gamma(a) - log_gamma(b) + a * math.log(x) + b * math.log(1 - x)
+    if x < (a + 1) / (a + b + 2):
+        return math.exp(lbt) * betacf(a, b, x) / a
+    return 1 - math.exp(lbt) * betacf(b, a, 1 - x) / b
+
+
+def p_t(t, df):
+    if not math.isfinite(t):
+        return 0.0
+    return ibeta(df / (df + t * t), df / 2, 0.5)
+
+
+def p_f(f, d1, d2):
+    if f <= 0:
+        return 1.0
+    return ibeta(d2 / (d2 + d1 * f), d2 / 2, d1 / 2)
+
+
+def infer(target, *inputs):
+    design = np.column_stack((np.ones(len(target)), *inputs))
+    coef = np.linalg.lstsq(design, target, rcond=None)[0]
+    resid = target - design @ coef
+    df = len(target) - design.shape[1]
+    sigma2 = np.sum(resid ** 2) / df
+    se = np.sqrt(np.diag(np.linalg.inv(design.T @ design)) * sigma2)
+    p = np.array([p_t(tv, df) for tv in coef / se])
+    sst = np.sum((target - target.mean()) ** 2)
+    r2 = 1 - np.sum(resid ** 2) / sst
+    k = design.shape[1] - 1
+    f = (r2 / k) / ((1 - r2) / df)
+    return coef, p, r2, df, f, p_f(f, k, df)
+
+
+def fp(p):
+    return "p < .001" if p < 0.001 else "p = " + f"{p:.3f}".lstrip("0")
+
+
+def judged(p):
+    return "显著" if p < 0.05 else "不显著"
+
+
+def signed(b0, terms):
+    text = f"{b0:.3f}"
+    for b, name in terms:
+        text += (" − " if b < 0 else " + ") + f"{abs(b):.3f} {name}"
+    return text
 
 
 def fit(target, *inputs):
@@ -57,6 +161,12 @@ def story(folder, x, y, z, xl, yl, zl, slices, p):
     (resid_intercept, slope), _ = fit(v, u)
     r = np.corrcoef(u, v)[0, 1]
     assert np.isclose(slope, bx)
+    n = len(x)
+    _, full_p, r2, df_full, f_full, p_full = infer(z, x, y)
+    _, simple_p, _, _, _, _ = infer(z, x)
+    _, _, r2_y, _, _, _ = infer(z, y)
+    delta = r2 - r2_y
+    assert np.isclose(full_p[1], p_t(r * math.sqrt((n - 3) / (1 - r * r)), n - 3))
 
     tx = np.linspace(x.min(), x.max(), 40)
     X, Y = np.meshgrid(tx, np.linspace(y.min(), y.max(), 36))
@@ -90,7 +200,14 @@ def story(folder, x, y, z, xl, yl, zl, slices, p):
                         c=orange if i == p else blue, lw=2.6 if i == p else 0.7,
                         alpha=1 if i == p else 0.22)
             ax.scatter(x[p], y[p], zh[p], c=orange, marker="x", s=80)
-            ax.set_title(f"预测 {zl} = {b0:.2f} + {bx:.2f}{xl} + {by:.2f}{yl}")
+            ax.set_title(
+                f"{zl} = b0 + b1 {xl} + b2 {yl}\n"
+                f"= {signed(b0, [(bx, xl), (by, yl)])}\n"
+                f"R² = {r2:.3f}，F(2, {df_full}) = {f_full:.2f}，{fp(p_full)}，{judged(p_full)}\n"
+                f"b1 = {bx:.3f}，{fp(full_p[1])}，{judged(full_p[1])}；"
+                f"b2 = {by:.3f}，{fp(full_p[2])}，{judged(full_p[2])}",
+                fontsize=13, color=ink,
+            )
         fig.suptitle(title, fontsize=20)
         save(fig, step)
 
@@ -107,14 +224,16 @@ def story(folder, x, y, z, xl, yl, zl, slices, p):
     wall_x, wall_z = np.meshgrid(xlim, zlim)
     ax.plot_surface(wall_x, np.full_like(wall_x, y.min()), wall_z, color=cut_colors[1], alpha=0.10, shade=False)
     side.scatter(x, z, s=42, c=blue, alpha=0.35)
-    side.plot(tx, cm + dm * tx, "--", c=blue, lw=2, label=f"只用{xl} · 斜率 {dm:.2f}")
+    side.plot(tx, cm + dm * tx, "--", c=blue, lw=2,
+              label=f"只用{xl}  b = {dm:.3f}，{fp(simple_p[1])}，{judged(simple_p[1])}")
     for k, color in zip(slices, cut_colors):
         line = b0 + bx * tx + by * k
         ax.plot(tx, np.full_like(tx, k), line, c=color, lw=2.8)
-        side.plot(tx, line, c=color, lw=2.6, label=f"{yl} = {k:g} · {bx:.2f}")
+        side.plot(tx, line, c=color, lw=2.6, label=f"{yl} = {k:g}")
     highlight(side, x[p], z[p], f"P 的{yl} = {y[p]:.0f}" if abs(y[p] - round(y[p])) < 0.05 else f"P 的{yl} = {y[p]:.2f}")
     ax.set_title(f"固定{yl}，取平面上的交线")
-    side.set(xlabel=xl, ylabel=zl, ylim=zlim, xlim=xlim, title=f"投影到{xl}–{zl} · 切线斜率都是 {bx:.2f}")
+    side.set(xlabel=xl, ylabel=zl, ylim=zlim, xlim=xlim,
+             title=f"固定{yl}：斜率都是 b1 = {bx:.3f}\n{fp(full_p[1])}，{judged(full_p[1])}")
     side.legend(loc="upper left", bbox_to_anchor=(0.0, 0.86), frameon=True, framealpha=0.92, fontsize=13)
     save(fig, 3)
 
@@ -134,7 +253,12 @@ def story(folder, x, y, z, xl, yl, zl, slices, p):
                     (y[p], (target[p] + pred[p]) / 2), xytext=(10, 0), textcoords="offset points",
                     color=color, va="center", fontsize=15,
                     bbox=dict(fc="white", ec="none", alpha=0.88), zorder=8)
-        ax.set(xlabel=yl, ylabel=symbol, title=f"用{yl}预测{symbol}")
+        rr = np.corrcoef(y, target)[0, 1]
+        pp = p_t(rr * math.sqrt((n - 2) / max(1e-15, 1 - rr * rr)), n - 2)
+        ax.set(xlabel=yl, ylabel=symbol,
+               title=f"{symbol} = {signed(coef[0], [(coef[1], yl)])} + {symbol}⊥\n"
+                     f"r({n - 2}) = {rr:.3f}，{fp(pp)}，{judged(pp)}\n"
+                     f"{symbol}⊥ = 观测 − 由{yl}做的预测")
     fig.suptitle(f"同一个{yl}，两根带正负号的残差", fontsize=20)
     save(fig, 4)
 
@@ -144,12 +268,12 @@ def story(folder, x, y, z, xl, yl, zl, slices, p):
     ax.scatter(u, v, c=blue, s=46, alpha=0.55)
     span = np.array([u.min(), u.max()])
     ax.plot(span, resid_intercept + slope * span, c=blue, lw=2.4,
-            label=f"斜率 {slope:.2f} · 偏相关 {r:.3f}")
+            label=f"b = {slope:.3f} = β{xl}")
     ax.hlines(v[p], 0, u[p], colors="#138078", ls="--", lw=2)
     ax.vlines(u[p], v[p], 0, colors="#65469a", ls="--", lw=2)
     highlight(ax, u[p], v[p], f"P ({u[p]:+.2f}, {v[p]:+.2f})", (-12, -22))
     ax.set(xlabel=f"{xl}⊥ · 减去由{yl}预测的部分", ylabel=f"{zl}⊥ · 减去由{yl}预测的部分",
-           title="两根残差合成一个点")
+           title=f"偏相关 r({xl}⊥, {zl}⊥) = {r:.3f}\n{fp(full_p[1])}，{judged(full_p[1])}")
     ax.set_box_aspect(1)
     ax.legend(loc="best", frameon=False, fontsize=14)
     save(fig, 5)
@@ -163,9 +287,15 @@ def story(folder, x, y, z, xl, yl, zl, slices, p):
         corr = np.corrcoef(u, target)[0, 1]
         ax.axvline(0, color="#9aabb4", lw=1)
         ax.scatter(u, target, c=blue, s=42, alpha=0.5)
-        ax.plot(span, offset + line_slope * span, color=blue, lw=2.4, label=f"斜率 {line_slope:.2f}")
+        ax.plot(span, offset + line_slope * span, color=blue, lw=2.4, label=f"斜率 {line_slope:.3f}")
         highlight(ax, u[p], target[p], f"P ({u[p]:+.2f}, {target[p]:+.2f})")
-        ax.set(title=f"{title}  r = {corr:.3f}", xlabel=f"{xl}⊥", ylabel=ylabel)
+        if title == "偏相关":
+            heading = f"偏相关 r({xl}⊥, {zl}⊥) = {corr:.3f}\n{fp(full_p[1])}，{judged(full_p[1])}"
+        else:
+            heading = (f"半偏 sr = r({xl}⊥, {zl}) = {corr:.3f}\n"
+                       f"{fp(full_p[1])}，{judged(full_p[1])}，与偏相关同一个 p\n"
+                       f"sr² = ΔR² = {delta:.4f}")
+        ax.set(title=heading, xlabel=f"{xl}⊥", ylabel=ylabel)
         ax.legend(loc="best", frameon=False, fontsize=14)
         assert np.isclose(line_slope, bx)
     fig.suptitle("偏相关与半偏相关 · 斜率相同", fontsize=20)
