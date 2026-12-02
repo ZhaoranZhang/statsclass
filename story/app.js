@@ -575,29 +575,6 @@ function stopPlay() {
   $("play").classList.remove("on");
   $("play").textContent = "播放";
 }
-function fullscreenElement() {
-  return document.fullscreenElement || document.webkitFullscreenElement || null;
-}
-function syncFullscreen() {
-  const on = !!fullscreenElement();
-  const b = $("fullBtn");
-  b.classList.toggle("on", on);
-  b.textContent = on ? "退出" : "全屏";
-}
-$("fullBtn").onclick = () => {
-  if (fullscreenElement()) {
-    const exit = document.exitFullscreen || document.webkitExitFullscreen;
-    if (exit) exit.call(document);
-    return;
-  }
-  const el = document.documentElement;
-  const req = el.requestFullscreen || el.webkitRequestFullscreen;
-  if (req) Promise.resolve(req.call(el)).catch(() => {});
-};
-document.addEventListener("fullscreenchange", syncFullscreen);
-document.addEventListener("webkitfullscreenchange", syncFullscreen);
-if (!(document.fullscreenEnabled || document.webkitFullscreenEnabled)) $("fullBtn").hidden = true;
-
 $("play").onclick = () => {
   if (playing) { stopPlay(); return; }
   playing = true;
