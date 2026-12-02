@@ -71,7 +71,8 @@ main.show2 #stage3,
 main.show2 #stage2 { width: auto; height: 100%; }
 main.show2 #stage2 { border-left-width: 1px; }
 #faces { padding: 10px 12px 0; }
-#faces[hidden], #order[hidden] { display: none; }
+#faces[hidden], #order[hidden], #totalToggle[hidden] { display: none; }
+#totalToggle { padding: 8px 16px 12px; background: #fff; border-top: 1px solid var(--line); }
 #order { display: flex; gap: 6px; }
 canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
 canvas:active { cursor: grabbing; }

@@ -293,6 +293,7 @@ function applyStep(id, keepCamera) {
   }
   $("faces").hidden = !(id === "project" || id === "corr");
   $("order").hidden = id !== "semi";
+  $("totalToggle").hidden = id !== "semi";
   $("main").classList.toggle("show2", goal.panel > 0);
   document.querySelectorAll("#steps button").forEach((b) => b.classList.toggle("on", b.dataset.step === id));
   document.querySelectorAll("#faces button").forEach((b) => b.classList.toggle("on", b.dataset.face === face));
@@ -336,6 +337,7 @@ STEPS.forEach(([id, name]) => {
 });
 let xFirst = false;
 let twoIv = false;
+let showTotal = false;
 function refreshOrderButton() {
   $("order").hidden = step !== "semi";
   const flip = $("flipBtn");
@@ -345,6 +347,10 @@ function refreshOrderButton() {
   two.hidden = kind === "geom";
   two.textContent = "两个自变量";
   two.classList.toggle("on", twoIv);
+  $("totalToggle").hidden = step !== "semi";
+  const total = $("totalBtn");
+  total.textContent = showTotal ? "取消" : "一共解释了多少";
+  total.classList.toggle("on", showTotal);
 }
 function refreshFaceLabels() {
   $("faces").querySelectorAll("button").forEach((b) => { b.textContent = b._label(); });
@@ -352,6 +358,7 @@ function refreshFaceLabels() {
 }
 $("flipBtn").onclick = () => { xFirst = !xFirst; refreshOrderButton(); };
 $("orderBtn").onclick = () => { twoIv = !twoIv; refreshOrderButton(); };
+$("totalBtn").onclick = () => { showTotal = !showTotal; refreshOrderButton(); };
 
 const c3 = $("c3"), c2 = $("c2");
 const screenPts = [];
@@ -446,6 +453,7 @@ if (params.get("data")) kind = params.get("data");
 if (params.get("face")) face = params.get("face");
 if (params.get("iv") === "2") twoIv = true;
 if (params.get("order") === "x") xFirst = true;
+if (params.get("total") === "1") showTotal = true;
 model = build(kind);
 applyStep(params.get("step") || "cloud");
 document.querySelectorAll("#sets button").forEach((b) => b.classList.toggle("on", b.dataset.kind === kind));
@@ -845,36 +853,22 @@ function semiLines() {
     { text: `sr² = ΔR² = ${fnum(delta, 4)}`, color: COL.ink },
   ];
 }
+function d3(v) {
+  if (!isFinite(v)) return "";
+  let s = Math.abs(v).toFixed(3);
+  if (Math.abs(v) < 1) s = s.replace(/^0/, "");
+  return (v < 0 ? "−" : "") + s;
+}
 function shownSquare(r) {
-  const r2 = r * r;
-  for (let d = 3; d <= 6; d++) {
-    const rt = Number(r.toFixed(d));
-    const sq = Number((rt * rt).toFixed(d));
-    const target = Number(r2.toFixed(d));
-    if (sq === target) return { rText: fnum(rt, d), r2Text: fnum(target, d), d };
-  }
-  return { rText: fnum(r, 4), r2Text: fnum(r2, 4), d: 4 };
+  const rText = d3(r);
+  const r2Text = d3(r * r);
+  const squared = d3(Number(r.toFixed(3)) ** 2);
+  return { rText, r2Text, ok: squared === r2Text };
 }
-function splitMoney(base, full) {
-  const delta = full - base;
-  const start = Math.abs(delta) < 0.01 ? 4 : 3;
-  for (let d = start; d <= 6; d++) {
-    const a = Number(base.toFixed(d));
-    const b = Number(full.toFixed(d));
-    const g = Number(delta.toFixed(d));
-    if (Number((b - a).toFixed(d)) === g) {
-      return { d, baseText: fnum(a, d), fullText: fnum(b, d), deltaText: fnum(g, d) };
-    }
-  }
-  const d = 4;
-  const g = Number(delta.toFixed(d));
-  return { d, baseText: fnum(Number(base.toFixed(d)), d), fullText: fnum(Number(full.toFixed(d)), d), deltaText: fnum(g, d) };
-}
-function squareAt(r, d, targetText) {
-  const rt = Number(r.toFixed(d));
-  const sqText = fnum(Number((rt * rt).toFixed(d)), d);
-  if (sqText === targetText) return { ok: true, rText: fnum(rt, d) };
-  return { ok: false, rText: fnum(r, 3) };
+function totalSentence(fullR2, names) {
+  const shown = Number(fullR2.toFixed(3));
+  const pct = (shown * 100).toFixed(1);
+  return `${names}一共解释了${model.zl}变异的 ${pct}%（R² = ${d3(fullR2)}）`;
 }
 function entryOrder() {
   const full = model.tests.full;
@@ -883,12 +877,17 @@ function entryOrder() {
   const added = yFirst ? model.xl : model.yl;
   const zero = yFirst ? model.tests.yz : model.tests.xz;
   const baseR2 = yFirst ? model.tests.onlyY.r2 : model.tests.onlyX.r2;
-  const money = splitMoney(baseR2, full.r2);
-  const zeroSq = squareAt(zero.r, money.d, money.baseText);
+  const fullR2 = full.r2;
+  const delta = fullR2 - baseR2;
+  const money = { baseText: d3(baseR2), fullText: d3(fullR2), deltaText: d3(delta) };
+  const zeroR = d3(zero.r);
+  const zeroSq = { ok: d3(Number(zero.r.toFixed(3)) ** 2) === money.baseText, rText: zeroR };
   const semiR = yFirst ? model.r.semi : model.r.semiX;
+  const semiRText = d3(semiR);
+  const addsUp = d3(Number(fullR2.toFixed(3)) - Number(baseR2.toFixed(3))) === money.deltaText;
   return {
     first, added, control: first, money, zeroSq,
-    semiSq: squareAt(semiR, money.d, money.deltaText),
+    semiSq: { ok: d3(Number(semiR.toFixed(3)) ** 2) === money.deltaText, rText: semiRText },
     partial: yFirst ? model.tests.partial : model.tests.partialX,
     u: yFirst ? model.u : model.yu,
     v: yFirst ? model.v : model.zv,
@@ -897,17 +896,23 @@ function entryOrder() {
     beta: yFirst ? full.coef[1] : full.coef[2],
     p: yFirst ? full.p[1] : full.p[2],
     zeroEq: zeroSq.ok
-      ? `零阶 r(${first}, ${model.zl})² = (${zeroSq.rText})² = ${money.baseText}`
-      : `零阶 r(${first}, ${model.zl})² = ${money.baseText}`,
-    deltaEq: `ΔR²${added} = ${money.fullText} − ${money.baseText} = ${money.deltaText}`,
-    baseR2, delta: full.r2 - baseR2, fullR2: full.r2,
+      ? `零阶 r(${first}, ${model.zl})² = (${zeroR})² = ${money.baseText}`
+      : `零阶 r(${first}, ${model.zl}) = ${zeroR}，r² = ${money.baseText}`,
+    deltaEq: addsUp
+      ? `ΔR²${added} = ${money.fullText} − ${money.baseText} = ${money.deltaText}`
+      : `ΔR²${added} = ${money.deltaText}`,
+    totalText: totalSentence(fullR2, `${model.xl}和${model.yl}`),
+    baseR2, delta, fullR2,
   };
+}
+function r2Phrase(sq) {
+  return sq.ok ? `r² = (${sq.rText})² = ${sq.r2Text}` : `r² = ${sq.r2Text}`;
 }
 function orderPartialLines(o) {
   const sq = shownSquare(o.partial.r);
   return [
     { text: `偏相关 r(${o.added}⊥${o.control}, ${model.zl}⊥${o.control})`, color: COL.ink },
-    { text: `r(${o.partial.df}) = ${sq.rText}，r² = ${sq.r2Text}，${fp(o.p)}，${judged(o.p)}`, color: pColor(o.p) },
+    { text: `r(${o.partial.df}) = ${sq.rText}，${r2Phrase(sq)}，${fp(o.p)}，${judged(o.p)}`, color: pColor(o.p) },
     { text: `斜率 b = ${b3(o.beta)} = β${o.added}`, color: COL.ink },
   ];
 }
@@ -946,22 +951,23 @@ function twoModel() {
     fullR2: full.r2,
     partialFit: ols(vz, [ux]),
     semiFit: ols(model.z, [ux]),
+    totalText: totalSentence(full.r2, `${model.xl}、${model.yl}和${extra.name}`),
   };
 }
 function twoPartialLines(m) {
   const sq = shownSquare(m.partial.r);
   return [
     { text: `偏相关 r(${model.xl}⊥${m.names}, ${model.zl}⊥${m.names})`, color: COL.ink },
-    { text: `r(${m.partial.df}) = ${sq.rText}，r² = ${sq.r2Text}，${fp(m.p)}，${judged(m.p)}`, color: pColor(m.p) },
+    { text: `r(${m.partial.df}) = ${sq.rText}，${r2Phrase(sq)}，${fp(m.p)}，${judged(m.p)}`, color: pColor(m.p) },
     { text: `斜率 b = ${b3(m.b)} = β${model.xl}`, color: COL.ink },
   ];
 }
 function twoSemiLines(m) {
   const sq = shownSquare(m.sr);
-  const deltaText = fnum(m.delta, 4);
-  const r2 = sq.r2Text === deltaText ? `r² = (${sq.rText})² = ${deltaText} = ΔR²` : `r² = ${deltaText} = ΔR²`;
+  const deltaText = d3(m.delta);
+  const r2 = sq.ok && sq.r2Text === deltaText ? `r² = (${sq.rText})² = ${deltaText} = ΔR²` : `r² = ${deltaText} = ΔR²`;
   return [
-    { text: `半偏 r(${model.xl}⊥${m.names}, ${model.zl}) = ${sq.rText}`, color: COL.ink },
+    { text: `半偏 r(${model.xl}⊥${m.names}, ${model.zl}) = ${d3(m.sr)}`, color: COL.ink },
     { text: r2, color: COL.ink },
     pLine(m.p, "，与偏相关同一个 p"),
   ];
@@ -1299,7 +1305,8 @@ function panelPlot(ctx, area, lines, ys, yr, ylab, coef, zeroCross, xs, xlab) {
 
 function drawSemi(ctx, w, h) {
   const m = twoIv ? twoModel() : null;
-  const barH = m ? (h < 620 ? 112 : 156) : (h < 620 ? 176 : 210);
+  const extra = showTotal ? 48 : 0;
+  const barH = (m ? (h < 620 ? 112 : 156) : (h < 620 ? 176 : 210)) + extra;
   const gap = 8;
   const ph = (h - barH - gap) / 2;
   const top = { x: 0, y: 0, w, h: ph };
@@ -1332,14 +1339,45 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+function drawTotalMark(ctx, x, y, span, boxW, text) {
+  let size = 16;
+  ctx.font = `600 ${size}px ${FONT}`;
+  while (size > 13 && ctx.measureText(text).width > boxW) {
+    size -= 1;
+    ctx.font = `600 ${size}px ${FONT}`;
+  }
+  const tw = ctx.measureText(text).width;
+  const tx = Math.max(x, Math.min(x + Math.max(span, 24) / 2 - tw / 2, x + boxW - tw));
+  ctx.fillStyle = COL.ink;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.fillText(text, tx, y);
+  const lineY = y + size + 5;
+  const x2 = x + Math.max(span, 8);
+  ctx.strokeStyle = COL.ink;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(x, lineY);
+  ctx.lineTo(x2, lineY);
+  ctx.moveTo(x, lineY - 1);
+  ctx.lineTo(x, lineY + 7);
+  ctx.moveTo(x2, lineY - 1);
+  ctx.lineTo(x2, lineY + 7);
+  ctx.stroke();
+}
+
 function drawBar(ctx, x, y, w, h, spec) {
   const r2y = spec ? spec.baseR2 : model.zy.r2;
   const delta = spec ? spec.delta : model.plane.r2 - r2y;
   const fullR2 = spec ? spec.fullR2 : model.plane.r2;
-  const digits = spec && Math.abs(delta) < 0.01 ? 4 : 3;
   const maxV = Math.max(0.55, fullR2 + 0.08);
-  const trackY = y + 4;
+  const head = showTotal && spec && spec.totalText ? 46 : 0;
+  const trackY = y + 4 + head;
   const trackH = 40;
+  if (head) {
+    const span = Math.max(0, (r2y + Math.max(delta, 0)) / maxV * w);
+    drawTotalMark(ctx, x, y, span, w, spec.totalText);
+  }
   roundRect(ctx, x, trackY, w, trackH, 6);
   ctx.fillStyle = "#eef2f6";
   ctx.fill();
@@ -1351,13 +1389,13 @@ function drawBar(ctx, x, y, w, h, spec) {
   ctx.fillStyle = COL.teal;
   ctx.fillRect(x, trackY, gw, trackH);
   ctx.fillStyle = COL.orange;
-  ctx.fillRect(x + gw, trackY, Math.max(dw, delta > 0.0005 ? 3 : 0), trackH);
+  ctx.fillRect(x + gw, trackY, dw, trackH);
   ctx.restore();
   ctx.font = `600 22px ${FONT}`;
   ctx.textBaseline = "middle";
   const ordered = spec && spec.zeroEq;
-  const greenText = ordered ? spec.money.baseText : fnum(r2y, 3);
-  const orangeText = (delta >= 0 ? "+" : "") + (ordered ? spec.money.deltaText : fnum(delta, digits));
+  const greenText = ordered ? spec.money.baseText : d3(r2y);
+  const orangeText = (delta >= 0 ? "+" : "") + (ordered ? spec.money.deltaText : d3(delta));
   if (gw > 64) {
     ctx.fillStyle = "#fff";
     ctx.textAlign = "center";
