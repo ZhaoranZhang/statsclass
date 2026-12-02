@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>分层回归</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>分层回归</h1>
+  <nav id="which"></nav>
+</header>
+<main>
+  <section class="story">
+    <div class="step" id="step1"></div>
+    <div class="step" id="step2"></div>
+    <div class="track" id="track"></div>
+    <div class="legend">
+      <span><i class="swatch base"></i>第一步 R²</span>
+      <span><i class="swatch add"></i>半偏 r² = ΔR²</span>
+    </div>
+    <p class="sub" id="subtract"></p>
+    <canvas id="scatter"></canvas>
+  </section>
+  <section class="identity" id="identity">
+    <div class="pair">
+      <div>
+        <div class="lab">半偏 r²</div>
+        <div class="num" id="sr2"></div>
+      </div>
+      <div class="eq">=</div>
+      <div>
+        <div class="lab">ΔR²</div>
+        <div class="num" id="delta"></div>
+      </div>
+    </div>
+    <p class="formula" id="formula"></p>
+    <p class="formula" id="square"></p>
+    <p class="judge" id="judge"></p>
+    <p class="same" id="same"></p>
+  </section>
+</main>
+<script src="../multiple/data.js"></script>
+<script src="../multiple/statistics.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
