@@ -13,6 +13,14 @@ const COL = {
   plane: [130, 189, 208],
   slices: ["#117888", "#a23d32", "#6c4696"],
 };
+const RESID = {
+  mass: "#3b94c4",
+  massWidth: 2,
+  massAlpha: 0.58,
+  markWidth: 4,
+  teal: "#149e94",
+  purple: "#7d56b3",
+};
 const HOME = { elev: -156, azim: 42 };
 const FLAT = {
   xy: { elev: -90, azim: 0 },
@@ -620,15 +628,16 @@ function draw3d() {
   }
 
   if (now.stems > 0.02) {
-    ctx.lineWidth = 1;
+    ctx.lineCap = "round";
     for (let i = 0; i < model.n; i++) {
       const z1 = model.z[i];
       const z0 = z1 + (model.plane.fitted[i] - z1) * now.stems;
       const a = P(model.x[i], model.y[i], z1);
       const b = P(model.x[i], model.y[i], z0);
-      ctx.strokeStyle = i === model.hi ? COL.orange : COL.blue;
-      ctx.globalAlpha = i === model.hi ? 0.95 : 0.18;
-      ctx.lineWidth = i === model.hi ? 2.4 : 1;
+      const hot = i === model.hi;
+      ctx.strokeStyle = hot ? COL.orange : RESID.mass;
+      ctx.globalAlpha = hot ? 1 : RESID.massAlpha;
+      ctx.lineWidth = hot ? RESID.markWidth : RESID.massWidth;
       ctx.beginPath();
       ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
     }
@@ -642,10 +651,11 @@ function draw3d() {
     const xh = x + (model.xy.fitted[i] - x) * t;
     const zh = z + (model.zy.fitted[i] - z) * t;
     const p = P(x, y, z), px = P(xh, y, z), pz = P(x, y, zh);
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = COL.teal;
+    ctx.lineCap = "round";
+    ctx.lineWidth = RESID.markWidth;
+    ctx.strokeStyle = RESID.teal;
     ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(px.x, px.y); ctx.stroke();
-    ctx.strokeStyle = COL.purple;
+    ctx.strokeStyle = RESID.purple;
     ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(pz.x, pz.y); ctx.stroke();
   }
 
@@ -1041,9 +1051,9 @@ function drawSlice(ctx, w, h) {
 function drawPeel(ctx, w, h) {
   const gap = 12;
   const hh = (h - gap) / 2;
-  drawOnePeel(ctx, { x: 0, y: 0, w, h: hh }, model.y, model.x, model.yl, model.xl, model.xy, COL.teal, peelLines(model.xl, model.tests.xOnY, model.tests.xy));
+  drawOnePeel(ctx, { x: 0, y: 0, w, h: hh }, model.y, model.x, model.yl, model.xl, model.xy, RESID.teal, peelLines(model.xl, model.tests.xOnY, model.tests.xy));
   hitSave();
-  drawOnePeel(ctx, { x: 0, y: hh + gap, w, h: hh }, model.y, model.z, model.yl, model.zl, model.zy, COL.purple, peelLines(model.zl, model.tests.onlyY, model.tests.yz));
+  drawOnePeel(ctx, { x: 0, y: hh + gap, w, h: hh }, model.y, model.z, model.yl, model.zl, model.zy, RESID.purple, peelLines(model.zl, model.tests.onlyY, model.tests.yz));
   hitMerge();
 }
 let holdHits = [];
@@ -1056,9 +1066,10 @@ function drawOnePeel(ctx, area, xs, ys, xl, yl, fit, color, lines) {
   const xr = padded(xs, 0.08), yr = padded(ys, 0.1);
   const sc = plotArea(ctx, area, xr, yr, xl, yl);
   clipPlot(ctx, area, sc);
-  ctx.globalAlpha = 0.2 * now.peel;
-  ctx.strokeStyle = COL.blue;
-  ctx.lineWidth = 1;
+  ctx.globalAlpha = RESID.massAlpha * Math.min(1, now.peel);
+  ctx.strokeStyle = RESID.mass;
+  ctx.lineWidth = RESID.massWidth;
+  ctx.lineCap = "butt";
   for (let i = 0; i < model.n; i++) {
     const y1 = ys[i];
     const y0 = y1 + (fit.fitted[i] - y1) * now.peel;
@@ -1072,7 +1083,8 @@ function drawOnePeel(ctx, area, xs, ys, xl, yl, fit, color, lines) {
   const i = model.hi;
   const y1 = ys[i], y0 = y1 + (fit.fitted[i] - y1) * now.peel;
   ctx.strokeStyle = color;
-  ctx.lineWidth = 4;
+  ctx.lineWidth = RESID.markWidth;
+  ctx.lineCap = "butt";
   ctx.beginPath();
   ctx.moveTo(sc.X(xs[i]), sc.Y(y1));
   ctx.lineTo(sc.X(xs[i]), sc.Y(y0));
@@ -1093,14 +1105,15 @@ function drawPartial(ctx, w, h) {
   ctx.globalAlpha = Math.min(1, now.partial);
   drawLine(ctx, sc, xr, model.partialFit.coef, COL.ink, 3.2);
   const i = model.hi;
-  ctx.setLineDash([4, 3]);
-  ctx.lineWidth = 1.6;
-  ctx.strokeStyle = COL.teal;
+  ctx.setLineDash([7, 4]);
+  ctx.lineWidth = RESID.markWidth;
+  ctx.lineCap = "butt";
+  ctx.strokeStyle = RESID.teal;
   ctx.beginPath();
   ctx.moveTo(sc.X(0), sc.Y(model.v[i]));
   ctx.lineTo(sc.X(model.u[i]), sc.Y(model.v[i]));
   ctx.stroke();
-  ctx.strokeStyle = COL.purple;
+  ctx.strokeStyle = RESID.purple;
   ctx.beginPath();
   ctx.moveTo(sc.X(model.u[i]), sc.Y(0));
   ctx.lineTo(sc.X(model.u[i]), sc.Y(model.v[i]));
