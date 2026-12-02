@@ -290,15 +290,18 @@ function buildVif() {
     ry: spanOf(pts.map((p) => p[1]), extra.map((p) => p[1])),
     rz: spanOf(pts.map((p) => p[2]), extra.map((p) => p[2])),
   });
+  const fx = flatPts.map((p) => p[0]), fy = flatPts.map((p) => p[1]);
+  const fx0 = Math.min(...fx), fx1 = Math.max(...fx), fy0 = Math.min(...fy), fy1 = Math.max(...fy);
+  const zCorner = (x, y) => flatFit.coef[0] + flatFit.coef[1] * x + flatFit.coef[2] * y;
+  const flatExtra = [[fx0, fy0, zCorner(fx0, fy0)], [fx1, fy0, zCorner(fx1, fy0)], [fx0, fy1, zCorner(fx0, fy1)], [fx1, fy1, zCorner(fx1, fy1)]];
   return {
     flat: {
-      ...pack(flatPts, flatPts),
+      ...pack(flatPts, flatExtra),
+      grid: [fx0, fx1, fy0, fy1],
       fit: flatFit,
       sheets: [],
       lines: [
-        { text: "平摊在拟合平面上", color: COL.ink },
-        { text: `VIF = ${vifText(flatV)}`, color: COL.teal },
-        { text: "x 和 y 各走各的，平面定得住", color: COL.ink },
+        { text: `VIF = 1 / (1 − r(x, y)²) = ${vifText(flatV)}`, color: COL.teal },
       ],
     },
     rod: {
@@ -310,9 +313,7 @@ function buildVif() {
       ],
       spine: [add3(rodAxis.c, mul3(rodAxis.u, -lenU * 0.92)), add3(rodAxis.c, mul3(rodAxis.u, lenU * 0.92))],
       lines: [
-        { text: "收成空间里的一根棒子", color: COL.ink },
-        { text: `VIF = ${vifText(rodV)}`, color: COL.orange },
-        { text: "两张平面相交在这根棒子上", color: COL.ink },
+        { text: `VIF = 1 / (1 − r(x, y)²) = ${vifText(rodV)}`, color: COL.orange },
       ],
     },
   };
@@ -415,7 +416,8 @@ function applyStep(id, keepCamera) {
   if (id === "slice") Object.assign(goal, base, FLAT.xz, { plane: 1, slices: 1, panel: 1 });
   if (id === "peel") Object.assign(goal, base, { peel: 1, panel: 1 });
   if (id === "partial") Object.assign(goal, base, { plane: 0.45, slices: 0.85, partial: 1, panel: 1 });
-  if (id === "semi" || id === "hier") Object.assign(goal, base, { plane: 0.4, slices: 0.7, partial: 1, semi: 1, panel: 1 });
+  if (id === "semi") Object.assign(goal, base, { plane: 0.4, slices: 0.7, partial: 1, semi: 1, panel: 1 });
+  if (id === "hier") Object.assign(goal, base, { panel: 1 });
   if (id === "vif") Object.assign(goal, base, { spin: 1, panel: 1, elev: -150, azim: 36 });
   if (keepCamera) {
     goal.elev = view.elev;
@@ -474,11 +476,12 @@ function refreshOrderButton() {
   flip.textContent = xFirst ? `换成${model.yl}先入` : `换成${model.xl}先入`;
   flip.classList.toggle("on", xFirst);
   const two = $("orderBtn");
-  two.hidden = kind === "geom";
+  two.hidden = kind === "geom" || step === "hier";
   two.textContent = "两个自变量";
   two.classList.toggle("on", twoIv);
   $("totalToggle").hidden = step !== "semi" && step !== "hier";
   const total = $("totalBtn");
+  total.hidden = step === "hier";
   total.textContent = showTotal ? "取消" : "一共解释了多少";
   total.classList.toggle("on", showTotal);
 }
@@ -499,6 +502,7 @@ function localPoint(e, canvas) {
   return { x: e.clientX - r.left, y: e.clientY - r.top };
 }
 c3.addEventListener("pointerdown", (e) => {
+  if (step === "hier") return;
   dragging = true; moved = 0;
   lastX = e.clientX; lastY = e.clientY;
   goal.spin = 0;
@@ -524,14 +528,14 @@ c3.addEventListener("wheel", (e) => {
 }, { passive: false });
 c3.addEventListener("dblclick", () => { view.zoom = 1; applyStep(step); });
 c2.addEventListener("pointerdown", (e) => {
-  if (step !== "vif") { pick2(localPoint(e, c2)); return; }
+  if (step !== "vif" && step !== "hier") { pick2(localPoint(e, c2)); return; }
   dragging = true; moved = 0;
   lastX = e.clientX; lastY = e.clientY;
   goal.spin = 0;
   c2.setPointerCapture(e.pointerId);
 });
 c2.addEventListener("pointermove", (e) => {
-  if (step !== "vif" || !dragging) return;
+  if ((step !== "vif" && step !== "hier") || !dragging) return;
   const dx = e.clientX - lastX, dy = e.clientY - lastY;
   moved += Math.abs(dx) + Math.abs(dy);
   lastX = e.clientX; lastY = e.clientY;
@@ -540,9 +544,9 @@ c2.addEventListener("pointermove", (e) => {
   goal.azim = view.azim;
   goal.elev = view.elev;
 });
-c2.addEventListener("pointerup", () => { if (step === "vif") dragging = false; });
+c2.addEventListener("pointerup", () => { if (step === "vif" || step === "hier") dragging = false; });
 c2.addEventListener("wheel", (e) => {
-  if (step !== "vif") return;
+  if (step !== "vif" && step !== "hier") return;
   e.preventDefault();
   view.zoom = clamp(view.zoom * (e.deltaY > 0 ? 0.92 : 1.08), 0.65, 2.4);
 }, { passive: false });
@@ -631,8 +635,9 @@ function drawScene(canvas, scene) {
   ctx.fillRect(0, 0, w, h);
   const capH = caption(ctx, 0, 0, w, scene.lines, 20, "#f8fafc");
   const cx = w * 0.5;
-  const cy = capH * 0.28 + (h + capH) * 0.48;
-  const scale = Math.min(w * 0.96, Math.max(80, h - capH)) * 0.34 * view.zoom;
+  const cy = capH + (h - capH) * 0.54;
+  const room = Math.min(w, Math.max(80, h - capH));
+  const scale = (room * 0.5 - 48) / 1.85 * view.zoom;
   const Nx = (v) => (v - scene.rx[0]) / (scene.rx[1] - scene.rx[0]) * 2 - 1;
   const Ny = (v) => (v - scene.ry[0]) / (scene.ry[1] - scene.ry[0]) * 2 - 1;
   const Nz = (v) => (v - scene.rz[0]) / (scene.rz[1] - scene.rz[0]) * 2 - 1;
@@ -671,7 +676,7 @@ function drawScene(canvas, scene) {
   axis("z", COL.purple, scene.rz[0], scene.rz[1], (v) => W(-1, -1, Nz(v)));
   const quads = [];
   if (scene.fit) {
-    const [x0, x1] = scene.rx, [y0, y1] = scene.ry, g = 8;
+    const [x0, x1, y0, y1] = scene.grid || [scene.rx[0], scene.rx[1], scene.ry[0], scene.ry[1]], g = 8;
     const zAt = (xv, yv) => scene.fit.coef[0] + scene.fit.coef[1] * xv + scene.fit.coef[2] * yv;
     for (let i = 0; i < g; i++) for (let j = 0; j < g; j++) {
       const xa = x0 + (x1 - x0) * i / g, xb = x0 + (x1 - x0) * (i + 1) / g;
@@ -711,6 +716,18 @@ function drawScene(canvas, scene) {
     ctx.beginPath();
     ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
   }
+  if (scene.stems && scene.fit) {
+    ctx.lineWidth = 1.3;
+    ctx.strokeStyle = RESID.mass;
+    ctx.globalAlpha = 0.4;
+    for (const p of scene.pts) {
+      const z0 = scene.fit.coef[0] + scene.fit.coef[1] * p[0] + scene.fit.coef[2] * p[1];
+      const a = P(p[0], p[1], p[2]), b = P(p[0], p[1], z0);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
   const dots = scene.pts.map((p) => P(p[0], p[1], p[2])).sort((a, b) => b.z - a.z);
   ctx.fillStyle = COL.blue;
   for (const p of dots) {
@@ -724,6 +741,7 @@ function drawScene(canvas, scene) {
 
 function draw3d() {
   if (step === "vif") { drawScene(c3, VIF.flat); return; }
+  if (step === "hier") { drawHier2d(c3); return; }
   const box = fit(c3);
   const ctx = c3.getContext("2d");
   ctx.setTransform(box.dpr, 0, 0, box.dpr, 0, 0);
@@ -1223,17 +1241,24 @@ function twoModel() {
     totalText: totalSentence(full.r2, `${model.xl}、${model.yl}和${extra.name}`),
   };
 }
-function hierLines(spec) {
-  const semi = spec.zeroEq ? orderSemiLines(spec) : twoSemiLines(spec);
-  const F = spec.delta / ((1 - spec.fullR2) / spec.df);
-  return [
-    { text: `第 1 步　先进入${spec.baseName}　R² = ${spec.money.baseText}`, color: COL.ink },
-    { text: `第 2 步　再加入${spec.added}　R² = ${spec.money.fullText}`, color: COL.ink },
-    { text: spec.deltaEq, color: COL.ink },
-    semi[0],
-    semi[1],
-    { text: `F(1, ${spec.df}) = ${Math.abs(F).toFixed(3)}，${fp(spec.p)}，${judged(spec.p)}`, color: pColor(spec.p) },
-  ];
+function hierPair() {
+  const yFirst = !xFirst;
+  const name = yFirst ? model.yl : model.xl;
+  const added = yFirst ? model.xl : model.yl;
+  const xs = yFirst ? model.y : model.x;
+  const reg = yFirst ? model.tests.onlyY : model.tests.onlyX;
+  const full = model.tests.full;
+  const baseN = Number(reg.r2.toFixed(3));
+  const fullN = Number(full.r2.toFixed(3));
+  const dN = Number((fullN - baseN).toFixed(3));
+  return {
+    name, added, xs, reg, full,
+    bFirst: yFirst ? full.coef[2] : full.coef[1],
+    bAdd: yFirst ? full.coef[1] : full.coef[2],
+    pFirst: yFirst ? full.p[2] : full.p[1],
+    pAdd: yFirst ? full.p[1] : full.p[2],
+    baseN, fullN, dN,
+  };
 }
 function twoPartialLines(m) {
   const sq = shownSquare(m.partial.r);
@@ -1650,20 +1675,54 @@ function drawSemi(ctx, w, h) {
   drawBar(ctx, 16, h - barH + 8, w - 32, barH - 14, spec, placed);
 }
 
-function drawHier(ctx, w, h) {
-  const m = twoIv ? twoModel() : null;
-  const spec = m || entryOrder();
-  const placed = placeBits(ctx, legendBits(spec), w - 32);
-  const head = showTotal && spec.totalText ? 46 : 0;
-  const barH = 12 + head + 40 + placed.rows.length * (placed.size + 8) + 8;
-  const plot = { x: 0, y: 0, w, h: Math.max(120, h - barH - 8) };
-  if (!m) {
-    const xlab = `${spec.added}⊥${spec.control}`;
-    panelPlot(ctx, plot, hierLines(spec), model.z, padded(model.z, 0.1), model.zl, spec.semiFit.coef, false, spec.u, xlab);
-  } else {
-    panelPlot(ctx, plot, hierLines(spec), model.z, padded(model.z, 0.1), model.zl, spec.semiFit.coef, false, spec.ux, `${spec.added}⊥${spec.names}`);
-  }
-  drawBar(ctx, 16, h - barH + 8, w - 32, barH - 14, spec, placed);
+function drawHier2d(canvas) {
+  const box = fit(canvas);
+  if (box.w < 24) return;
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(box.dpr, 0, 0, box.dpr, 0, 0);
+  ctx.clearRect(0, 0, box.w, box.h);
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, box.w, box.h);
+  const hpair = hierPair();
+  const reg = hpair.reg;
+  const lines = [
+    { text: `${model.zl} = ${eqSigned(reg.coef[0], [[reg.coef[1], hpair.name]])}`, color: COL.ink },
+    { text: `b = ${b3(reg.coef[1])}，${fp(reg.p[1])}，${judged(reg.p[1])}`, color: pColor(reg.p[1]) },
+    { text: `R² = ${d3(reg.r2)}`, color: COL.ink },
+  ];
+  const capH = caption(ctx, 0, 0, box.w, lines, 20, "#fff");
+  const area = { x: 0, y: capH, w: box.w, h: box.h - capH };
+  const xr = padded(hpair.xs, 0.1), yr = padded(model.z, 0.1);
+  const sc = plotArea(ctx, area, xr, yr, hpair.name, model.zl, false);
+  clipPlot(ctx, area, sc);
+  drawLine(ctx, sc, xr, reg.coef, COL.ink, 3);
+  ctx.restore();
+  dots(ctx, sc.X, sc.Y, hpair.xs, model.z);
+}
+function drawHier3d(canvas) {
+  const hpair = hierPair();
+  const m = hpair.full;
+  const zAt = (x, y) => model.plane.coef[0] + model.plane.coef[1] * x + model.plane.coef[2] * y;
+  const x0 = Math.min(...model.x), x1 = Math.max(...model.x);
+  const y0 = Math.min(...model.y), y1 = Math.max(...model.y);
+  const pts = model.x.map((x, i) => [x, model.y[i], model.z[i]]);
+  drawScene(canvas, {
+    pts,
+    rx: spanOf(model.x, []),
+    ry: spanOf(model.y, []),
+    rz: spanOf(model.z, [zAt(x0, y0), zAt(x1, y0), zAt(x0, y1), zAt(x1, y1)]),
+    grid: [x0, x1, y0, y1],
+    fit: model.plane,
+    stems: true,
+    sheets: [],
+    lines: [
+      { text: `${model.zl} = ${eqSigned(m.coef[0], [[hpair.bFirst, hpair.name], [hpair.bAdd, hpair.added]])}`, color: COL.ink },
+      { text: `b ${hpair.name} = ${b3(hpair.bFirst)}，${fp(hpair.pFirst)}，${judged(hpair.pFirst)}`, color: pColor(hpair.pFirst) },
+      { text: `b ${hpair.added} = ${b3(hpair.bAdd)}，${fp(hpair.pAdd)}，${judged(hpair.pAdd)}`, color: pColor(hpair.pAdd) },
+      { text: `R² = ${d3(m.r2)}`, color: COL.ink },
+      { text: `ΔR² = ${d3(hpair.fullN)} − ${d3(hpair.baseN)} = ${d3(hpair.dN)}，等于${hpair.added}的半偏`, color: COL.ink },
+    ],
+  });
 }
 
 function roundRect(ctx, x, y, w, h, r) {
@@ -1767,6 +1826,7 @@ function drawBar(ctx, x, y, w, h, spec, placed) {
 
 function draw2d() {
   if (step === "vif") { drawScene(c2, VIF.rod); return; }
+  if (step === "hier") { drawHier3d(c2); return; }
   const box = fit(c2);
   if (box.w < 24) return;
   const ctx = c2.getContext("2d");
@@ -1780,7 +1840,6 @@ function draw2d() {
   else if (step === "peel") drawPeel(ctx, box.w, box.h);
   else if (step === "partial") drawPartial(ctx, box.w, box.h);
   else if (step === "semi") drawSemi(ctx, box.w, box.h);
-  else if (step === "hier") drawHier(ctx, box.w, box.h);
 }
 
 let last = performance.now();
