@@ -1693,7 +1693,7 @@ function drawHier2d(canvas) {
   const capH = caption(ctx, 0, 0, box.w, lines, 20, "#fff");
   const area = { x: 0, y: capH, w: box.w, h: box.h - capH };
   const xr = padded(hpair.xs, 0.1), yr = padded(model.z, 0.1);
-  const sc = plotArea(ctx, area, xr, yr, hpair.name, model.zl, false);
+  const sc = plotArea(ctx, area, xr, yr, hpair.name, model.zl);
   clipPlot(ctx, area, sc);
   drawLine(ctx, sc, xr, reg.coef, COL.ink, 3);
   ctx.restore();
