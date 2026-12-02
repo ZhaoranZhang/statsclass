@@ -208,8 +208,12 @@ function build(kind) {
   const yx = ols(y, [x]);
   const u = x.map((v, i) => v - xy.fitted[i]);
   const v = z.map((v, i) => v - zy.fitted[i]);
+  const yu = y.map((val, i) => val - yx.fitted[i]);
+  const zv = z.map((val, i) => val - zx.fitted[i]);
   const partialFit = ols(v, [u]);
   const semiFit = ols(z, [u]);
+  const partialFitX = ols(zv, [yu]);
+  const semiFitX = ols(z, [yu]);
   const [x0, x1] = dataMin(x), [y0, y1] = dataMin(y);
   const zGrid = [];
   for (let i = 0; i <= 8; i++) for (let j = 0; j <= 8; j++) {
@@ -219,18 +223,20 @@ function build(kind) {
   const rx = padded(x), ry = padded(y), rz = padded(z.concat(zGrid));
   return {
     kind, x, y, z, xl, yl, zl, slices, hi, n: x.length,
-    plane, zx, zy, xy, yx, u, v, partialFit, semiFit,
+    plane, zx, zy, xy, yx, u, v, yu, zv, partialFit, semiFit, partialFitX, semiFitX,
     rx, ry, rz, x0, x1, y0, y1,
     mx: mean(x), my: mean(y), mz: mean(z),
     r: {
       xy: corr(x, y), xz: corr(x, z), yz: corr(y, z),
       partial: corr(u, v), semi: corr(u, z),
+      partialX: corr(yu, zv), semiX: corr(yu, z),
     },
     tests: {
       xy: Stats.corrTest(x, y),
       xz: Stats.corrTest(x, z),
       yz: Stats.corrTest(y, z),
       partial: Stats.partialCorr(x, z, [y]),
+      partialX: Stats.partialCorr(y, z, [x]),
       full: Stats.ols([x, y], z),
       onlyX: Stats.ols([x], z),
       onlyY: Stats.ols([y], z),
@@ -286,7 +292,7 @@ function applyStep(id, keepCamera) {
     goal.spin = 0;
   }
   $("faces").hidden = !(id === "project" || id === "corr");
-  $("order").hidden = id !== "semi" || kind === "geom";
+  $("order").hidden = id !== "semi";
   $("main").classList.toggle("show2", goal.panel > 0);
   document.querySelectorAll("#steps button").forEach((b) => b.classList.toggle("on", b.dataset.step === id));
   document.querySelectorAll("#faces button").forEach((b) => b.classList.toggle("on", b.dataset.face === face));
@@ -328,18 +334,23 @@ STEPS.forEach(([id, name]) => {
   b._label = label;
   $("faces").appendChild(b);
 });
+let xFirst = false;
 let twoIv = false;
 function refreshOrderButton() {
-  const b = $("orderBtn");
-  const show = step === "semi" && kind !== "geom";
-  $("order").hidden = !show;
-  b.textContent = "两个自变量";
-  b.classList.toggle("on", twoIv);
+  $("order").hidden = step !== "semi";
+  const flip = $("flipBtn");
+  flip.textContent = xFirst ? `换成${model.yl}先入` : `换成${model.xl}先入`;
+  flip.classList.toggle("on", xFirst);
+  const two = $("orderBtn");
+  two.hidden = kind === "geom";
+  two.textContent = "两个自变量";
+  two.classList.toggle("on", twoIv);
 }
 function refreshFaceLabels() {
   $("faces").querySelectorAll("button").forEach((b) => { b.textContent = b._label(); });
   refreshOrderButton();
 }
+$("flipBtn").onclick = () => { xFirst = !xFirst; refreshOrderButton(); };
 $("orderBtn").onclick = () => { twoIv = !twoIv; refreshOrderButton(); };
 
 const c3 = $("c3"), c2 = $("c2");
@@ -434,6 +445,7 @@ const params = new URLSearchParams(location.search);
 if (params.get("data")) kind = params.get("data");
 if (params.get("face")) face = params.get("face");
 if (params.get("iv") === "2") twoIv = true;
+if (params.get("order") === "x") xFirst = true;
 model = build(kind);
 applyStep(params.get("step") || "cloud");
 document.querySelectorAll("#sets button").forEach((b) => b.classList.toggle("on", b.dataset.kind === kind));
@@ -833,6 +845,81 @@ function semiLines() {
     { text: `sr² = ΔR² = ${fnum(delta, 4)}`, color: COL.ink },
   ];
 }
+function shownSquare(r) {
+  const r2 = r * r;
+  for (let d = 3; d <= 6; d++) {
+    const rt = Number(r.toFixed(d));
+    const sq = Number((rt * rt).toFixed(d));
+    const target = Number(r2.toFixed(d));
+    if (sq === target) return { rText: fnum(rt, d), r2Text: fnum(target, d), d };
+  }
+  return { rText: fnum(r, 4), r2Text: fnum(r2, 4), d: 4 };
+}
+function splitMoney(base, full) {
+  const delta = full - base;
+  const start = Math.abs(delta) < 0.01 ? 4 : 3;
+  for (let d = start; d <= 6; d++) {
+    const a = Number(base.toFixed(d));
+    const b = Number(full.toFixed(d));
+    const g = Number(delta.toFixed(d));
+    if (Number((b - a).toFixed(d)) === g) {
+      return { d, baseText: fnum(a, d), fullText: fnum(b, d), deltaText: fnum(g, d) };
+    }
+  }
+  const d = 4;
+  const g = Number(delta.toFixed(d));
+  return { d, baseText: fnum(Number(base.toFixed(d)), d), fullText: fnum(Number(full.toFixed(d)), d), deltaText: fnum(g, d) };
+}
+function squareAt(r, d, targetText) {
+  const rt = Number(r.toFixed(d));
+  const sqText = fnum(Number((rt * rt).toFixed(d)), d);
+  if (sqText === targetText) return { ok: true, rText: fnum(rt, d) };
+  return { ok: false, rText: fnum(r, 3) };
+}
+function entryOrder() {
+  const full = model.tests.full;
+  const yFirst = !xFirst;
+  const first = yFirst ? model.yl : model.xl;
+  const added = yFirst ? model.xl : model.yl;
+  const zero = yFirst ? model.tests.yz : model.tests.xz;
+  const baseR2 = yFirst ? model.tests.onlyY.r2 : model.tests.onlyX.r2;
+  const money = splitMoney(baseR2, full.r2);
+  const zeroSq = squareAt(zero.r, money.d, money.baseText);
+  const semiR = yFirst ? model.r.semi : model.r.semiX;
+  return {
+    first, added, control: first, money, zeroSq,
+    semiSq: squareAt(semiR, money.d, money.deltaText),
+    partial: yFirst ? model.tests.partial : model.tests.partialX,
+    u: yFirst ? model.u : model.yu,
+    v: yFirst ? model.v : model.zv,
+    partialFit: yFirst ? model.partialFit : model.partialFitX,
+    semiFit: yFirst ? model.semiFit : model.semiFitX,
+    beta: yFirst ? full.coef[1] : full.coef[2],
+    p: yFirst ? full.p[1] : full.p[2],
+    zeroEq: zeroSq.ok
+      ? `零阶 r(${first}, ${model.zl})² = (${zeroSq.rText})² = ${money.baseText}`
+      : `零阶 r(${first}, ${model.zl})² = ${money.baseText}`,
+    deltaEq: `ΔR²${added} = ${money.fullText} − ${money.baseText} = ${money.deltaText}`,
+    baseR2, delta: full.r2 - baseR2, fullR2: full.r2,
+  };
+}
+function orderPartialLines(o) {
+  const sq = shownSquare(o.partial.r);
+  return [
+    { text: `偏相关 r(${o.added}⊥${o.control}, ${model.zl}⊥${o.control})`, color: COL.ink },
+    { text: `r(${o.partial.df}) = ${sq.rText}，r² = ${sq.r2Text}，${fp(o.p)}，${judged(o.p)}`, color: pColor(o.p) },
+    { text: `斜率 b = ${b3(o.beta)} = β${o.added}`, color: COL.ink },
+  ];
+}
+function orderSemiLines(o) {
+  const sq = o.semiSq;
+  const r2 = sq.ok ? `r² = (${sq.rText})² = ${o.money.deltaText} = ΔR²` : `r² = ${o.money.deltaText} = ΔR²`;
+  return [
+    { text: `半偏 r(${o.added}⊥${o.control}, ${model.zl}) = ${sq.rText}`, color: COL.ink },
+    { text: r2, color: COL.ink },
+    pLine(o.p, "，与偏相关同一个 p"),
+  ];
+}
 
 function otherPredictor() {
   if (kind === "phone") return { name: "锻炼", data: CLASS.exercise };
@@ -862,17 +949,21 @@ function twoModel() {
   };
 }
 function twoPartialLines(m) {
+  const sq = shownSquare(m.partial.r);
   return [
     { text: `偏相关 r(${model.xl}⊥${m.names}, ${model.zl}⊥${m.names})`, color: COL.ink },
-    { text: `r(${m.partial.df}) = ${fnum(m.partial.r, 3)}，${fp(m.p)}，${judged(m.p)}`, color: pColor(m.p) },
+    { text: `r(${m.partial.df}) = ${sq.rText}，r² = ${sq.r2Text}，${fp(m.p)}，${judged(m.p)}`, color: pColor(m.p) },
     { text: `斜率 b = ${b3(m.b)} = β${model.xl}`, color: COL.ink },
   ];
 }
 function twoSemiLines(m) {
+  const sq = shownSquare(m.sr);
+  const deltaText = fnum(m.delta, 4);
+  const r2 = sq.r2Text === deltaText ? `r² = (${sq.rText})² = ${deltaText} = ΔR²` : `r² = ${deltaText} = ΔR²`;
   return [
-    { text: `半偏 sr = r(${model.xl}⊥${m.names}, ${model.zl}) = ${fnum(m.sr, 3)}`, color: COL.ink },
+    { text: `半偏 r(${model.xl}⊥${m.names}, ${model.zl}) = ${sq.rText}`, color: COL.ink },
+    { text: r2, color: COL.ink },
     pLine(m.p, "，与偏相关同一个 p"),
-    { text: `sr² = ΔR² = ${fnum(m.delta, 4)}`, color: COL.ink },
   ];
 }
 
@@ -1188,16 +1279,16 @@ function crossZero(ctx, sc, xr, yr) {
   }
 }
 
-function panelPlot(ctx, area, lines, ys, yr, ylab, coef, zeroCross, xs) {
+function panelPlot(ctx, area, lines, ys, yr, ylab, coef, zeroCross, xs, xlab) {
   const xu = xs || model.u;
   ctx.save();
   ctx.beginPath();
   ctx.rect(area.x, area.y, area.w, area.h);
   ctx.clip();
-  const capH = caption(ctx, area.x, area.y, area.w, lines, 20, "#fff", area.h * 0.5);
+  const capH = caption(ctx, area.x, area.y, area.w, lines, 20, "#fff", area.h * 0.48);
   const plot = { x: area.x, y: area.y + capH, w: area.w, h: Math.max(28, area.h - capH) };
   const xr = symRange(xu);
-  const sc = plotArea(ctx, plot, xr, yr, model.xl + "⊥", ylab);
+  const sc = plotArea(ctx, plot, xr, yr, xlab || (model.xl + "⊥"), ylab);
   if (zeroCross) crossZero(ctx, sc, xr, yr);
   clipPlot(ctx, plot, sc);
   drawLine(ctx, sc, xr, coef, COL.ink, 3);
@@ -1207,22 +1298,25 @@ function panelPlot(ctx, area, lines, ys, yr, ylab, coef, zeroCross, xs) {
 }
 
 function drawSemi(ctx, w, h) {
-  const barH = h < 620 ? 112 : 156, gap = 8;
+  const m = twoIv ? twoModel() : null;
+  const barH = m ? (h < 620 ? 112 : 156) : (h < 620 ? 176 : 210);
+  const gap = 8;
   const ph = (h - barH - gap) / 2;
   const top = { x: 0, y: 0, w, h: ph };
   const bot = { x: 0, y: ph + gap, w, h: ph };
-  const m = twoIv ? twoModel() : null;
   if (!m) {
-    panelPlot(ctx, top, partialLines(), model.v, symRange(model.v), model.zl + "⊥", model.partialFit.coef, true);
+    const o = entryOrder();
+    const xlab = `${o.added}⊥${o.control}`;
+    panelPlot(ctx, top, orderPartialLines(o), o.v, symRange(o.v), `${model.zl}⊥${o.control}`, o.partialFit.coef, true, o.u, xlab);
     const hitsTop = hit2.splice(0, hit2.length);
-    panelPlot(ctx, bot, semiLines(), model.z, padded(model.z, 0.1), model.zl, model.semiFit.coef, false);
+    panelPlot(ctx, bot, orderSemiLines(o), model.z, padded(model.z, 0.1), model.zl, o.semiFit.coef, false, o.u, xlab);
     hit2.push(...hitsTop);
-    drawBar(ctx, 16, h - barH + 8, w - 32, barH - 14);
+    drawBar(ctx, 16, h - barH + 8, w - 32, barH - 14, o);
     return;
   }
-  panelPlot(ctx, top, twoPartialLines(m), m.vz, symRange(m.vz), model.zl + "⊥", m.partialFit.coef, true, m.ux);
+  panelPlot(ctx, top, twoPartialLines(m), m.vz, symRange(m.vz), model.zl + "⊥", m.partialFit.coef, true, m.ux, model.xl + "⊥" + m.names);
   const hitsTop = hit2.splice(0, hit2.length);
-  panelPlot(ctx, bot, twoSemiLines(m), model.z, padded(model.z, 0.1), model.zl, m.semiFit.coef, false, m.ux);
+  panelPlot(ctx, bot, twoSemiLines(m), model.z, padded(model.z, 0.1), model.zl, m.semiFit.coef, false, m.ux, model.xl + "⊥" + m.names);
   hit2.push(...hitsTop);
   drawBar(ctx, 16, h - barH + 8, w - 32, barH - 14, m);
 }
@@ -1261,33 +1355,46 @@ function drawBar(ctx, x, y, w, h, spec) {
   ctx.restore();
   ctx.font = `600 22px ${FONT}`;
   ctx.textBaseline = "middle";
-  if (gw > 52) {
+  const ordered = spec && spec.zeroEq;
+  const greenText = ordered ? spec.money.baseText : fnum(r2y, 3);
+  const orangeText = (delta >= 0 ? "+" : "") + (ordered ? spec.money.deltaText : fnum(delta, digits));
+  if (gw > 64) {
     ctx.fillStyle = "#fff";
     ctx.textAlign = "center";
-    ctx.fillText(fnum(r2y, 3), x + gw / 2, trackY + trackH / 2);
+    ctx.fillText(greenText, x + gw / 2, trackY + trackH / 2);
   }
-  const inside = dw > 46;
+  const inside = dw > ctx.measureText(orangeText).width + 12;
   ctx.textAlign = inside ? "center" : "left";
   ctx.fillStyle = inside ? "#fff" : COL.orange;
   const dxLab = inside ? x + gw + dw / 2 : x + gw + dw + 6;
-  ctx.fillText((delta >= 0 ? "+" : "") + fnum(delta, digits), dxLab, trackY + trackH / 2);
+  ctx.fillText(orangeText, dxLab, trackY + trackH / 2);
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
-  ctx.font = `600 22px ${FONT}`;
-  const keyY = trackY + trackH + 10;
   const p = spec ? spec.p : model.tests.full.p[1];
-  const greenName = spec ? spec.names : model.yl;
-  ctx.fillStyle = COL.teal;
-  ctx.fillRect(x, keyY + 4, 18, 18);
-  ctx.fillStyle = COL.ink;
-  ctx.fillText("R² " + greenName, x + 24, keyY);
-  const nameW = ctx.measureText("R² " + greenName).width;
-  ctx.fillStyle = COL.orange;
-  ctx.fillRect(x + 40 + nameW, keyY + 4, 18, 18);
-  ctx.fillStyle = COL.ink;
-  ctx.fillText("ΔR² " + model.xl, x + 64 + nameW, keyY);
-  ctx.fillStyle = pColor(p);
-  ctx.fillText(fp(p) + "，" + judged(p), x, keyY + 32);
+  const greenName = ordered ? `零阶 r(${spec.first}, ${model.zl})²` : ("R² " + (spec ? spec.names : model.yl));
+  const orangeName = ordered ? "半偏 r² = ΔR²" : ("ΔR² " + model.xl);
+  const lines = [
+    { swatch: COL.teal, text: greenName },
+    { swatch: COL.orange, text: orangeName },
+  ];
+  if (ordered) lines.push({ text: spec.zeroEq }, { text: spec.deltaEq });
+  lines.push({ text: `${fp(p)}，${judged(p)}`, color: pColor(p) });
+  let size = w < 560 ? 16 : 18;
+  const room = h - (trackH + 14);
+  while (size > 14 && lines.length * (size + 6) > room) size -= 1;
+  ctx.font = `600 ${size}px ${FONT}`;
+  let ly = trackY + trackH + 8;
+  for (const line of lines) {
+    let tx = x;
+    if (line.swatch) {
+      ctx.fillStyle = line.swatch;
+      ctx.fillRect(x, ly + 2, 16, 16);
+      tx = x + 22;
+    }
+    ctx.fillStyle = line.color || COL.ink;
+    ctx.fillText(line.text, tx, ly);
+    ly += size + 6;
+  }
 }
 
 function draw2d() {
