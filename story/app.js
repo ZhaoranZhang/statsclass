@@ -514,7 +514,7 @@ c3.addEventListener("pointermove", (e) => {
   moved += Math.abs(dx) + Math.abs(dy);
   lastX = e.clientX; lastY = e.clientY;
   view.azim -= dx * 0.45;
-  view.elev = clamp(view.elev - dy * 0.35, -180, -20);
+  view.elev -= dy * 0.35;
   goal.azim = view.azim;
   goal.elev = view.elev;
 });
@@ -540,7 +540,7 @@ c2.addEventListener("pointermove", (e) => {
   moved += Math.abs(dx) + Math.abs(dy);
   lastX = e.clientX; lastY = e.clientY;
   view.azim -= dx * 0.45;
-  view.elev = clamp(view.elev - dy * 0.35, -180, -20);
+  view.elev -= dy * 0.35;
   goal.azim = view.azim;
   goal.elev = view.elev;
 });
