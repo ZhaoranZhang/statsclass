@@ -1363,7 +1363,9 @@ function plotArea(ctx, area, xr, yr, xlab, ylab, square = true) {
   };
 }
 
-function dots(ctx, X, Y, xs, ys, color) {
+function dots(ctx, X, Y, xs, ys, color, scale = 1) {
+  const r = 6.5 * scale;
+  const hr = 12 * scale;
   hit2.length = 0;
   ctx.fillStyle = color || COL.blue;
   for (let i = 0; i < xs.length; i++) {
@@ -1372,7 +1374,7 @@ function dots(ctx, X, Y, xs, ys, color) {
     hit2.push({ i, x, y });
     ctx.globalAlpha = 0.45;
     ctx.beginPath();
-    ctx.arc(x, y, 6.5, 0, 7);
+    ctx.arc(x, y, r, 0, 7);
     ctx.fill();
   }
   ctx.globalAlpha = 1;
@@ -1381,8 +1383,8 @@ function dots(ctx, X, Y, xs, ys, color) {
   ctx.beginPath();
   ctx.fillStyle = COL.orange;
   ctx.strokeStyle = "#fff";
-  ctx.lineWidth = 2.4;
-  ctx.arc(x, y, 12, 0, 7);
+  ctx.lineWidth = 2.4 * scale;
+  ctx.arc(x, y, hr, 0, 7);
   ctx.fill();
   ctx.stroke();
   return { x, y };
@@ -1628,7 +1630,7 @@ function panelPlot(ctx, area, lines, ys, yr, ylab, coef, zeroCross, xs, xlab) {
   clipPlot(ctx, plot, sc);
   drawLine(ctx, sc, xr, coef, COL.ink, 3);
   ctx.restore();
-  dots(ctx, sc.X, sc.Y, xu, ys);
+  dots(ctx, sc.X, sc.Y, xu, ys, undefined, 0.5);
   ctx.restore();
 }
 
