@@ -292,7 +292,6 @@ function applyStep(id, keepCamera) {
     goal.spin = 0;
   }
   $("faces").hidden = !(id === "project" || id === "corr");
-  $("order").hidden = id !== "semi";
   $("totalToggle").hidden = id !== "semi";
   $("main").classList.toggle("show2", goal.panel > 0);
   document.querySelectorAll("#steps button").forEach((b) => b.classList.toggle("on", b.dataset.step === id));
@@ -339,7 +338,6 @@ let xFirst = false;
 let twoIv = false;
 let showTotal = false;
 function refreshOrderButton() {
-  $("order").hidden = step !== "semi";
   const flip = $("flipBtn");
   flip.textContent = xFirst ? `换成${model.yl}先入` : `换成${model.xl}先入`;
   flip.classList.toggle("on", xFirst);
@@ -1303,29 +1301,70 @@ function panelPlot(ctx, area, lines, ys, yr, ylab, coef, zeroCross, xs, xlab) {
   ctx.restore();
 }
 
+function legendBits(spec) {
+  const pBit = { text: `${fp(spec.p)}，${judged(spec.p)}`, color: pColor(spec.p) };
+  if (spec.zeroEq) {
+    return [
+      { swatch: COL.teal, text: spec.zeroEq },
+      { swatch: COL.orange, text: spec.deltaEq.replace("ΔR²", "半偏 r² = ΔR²") },
+      pBit,
+    ];
+  }
+  return [
+    { swatch: COL.teal, text: `R² ${spec.names} ${d3(spec.baseR2)}` },
+    { swatch: COL.orange, text: `ΔR² ${model.xl} ${d3(spec.delta)}` },
+    pBit,
+  ];
+}
+function placeBits(ctx, bits, w) {
+  const gap = 16;
+  let chosen = null;
+  for (let size = 16; size >= 13; size--) {
+    ctx.font = `600 ${size}px ${FONT}`;
+    const rows = [[]];
+    let used = 0;
+    for (const b of bits) {
+      const width = (b.swatch ? 20 : 0) + ctx.measureText(b.text).width;
+      const row = rows[rows.length - 1];
+      const gapNeed = row.length ? gap : 0;
+      if (row.length && used + gapNeed + width > w) {
+        rows.push([]);
+        used = 0;
+      }
+      const here = rows[rows.length - 1];
+      const g2 = here.length ? gap : 0;
+      here.push({ ...b, width });
+      used += g2 + width;
+    }
+    chosen = { size, rows, gap };
+    if (rows.length <= 1 || size === 13) break;
+  }
+  return chosen;
+}
 function drawSemi(ctx, w, h) {
   const m = twoIv ? twoModel() : null;
-  const extra = showTotal ? 48 : 0;
-  const barH = (m ? (h < 620 ? 112 : 156) : (h < 620 ? 176 : 210)) + extra;
+  const spec = m || entryOrder();
+  const placed = placeBits(ctx, legendBits(spec), w - 32);
+  const head = showTotal && spec.totalText ? 46 : 0;
+  const barH = 12 + head + 40 + placed.rows.length * (placed.size + 8) + 8;
   const gap = 8;
   const ph = (h - barH - gap) / 2;
   const top = { x: 0, y: 0, w, h: ph };
   const bot = { x: 0, y: ph + gap, w, h: ph };
   if (!m) {
-    const o = entryOrder();
-    const xlab = `${o.added}⊥${o.control}`;
-    panelPlot(ctx, top, orderPartialLines(o), o.v, symRange(o.v), `${model.zl}⊥${o.control}`, o.partialFit.coef, true, o.u, xlab);
+    const xlab = `${spec.added}⊥${spec.control}`;
+    panelPlot(ctx, top, orderPartialLines(spec), spec.v, symRange(spec.v), `${model.zl}⊥${spec.control}`, spec.partialFit.coef, true, spec.u, xlab);
     const hitsTop = hit2.splice(0, hit2.length);
-    panelPlot(ctx, bot, orderSemiLines(o), model.z, padded(model.z, 0.1), model.zl, o.semiFit.coef, false, o.u, xlab);
+    panelPlot(ctx, bot, orderSemiLines(spec), model.z, padded(model.z, 0.1), model.zl, spec.semiFit.coef, false, spec.u, xlab);
     hit2.push(...hitsTop);
-    drawBar(ctx, 16, h - barH + 8, w - 32, barH - 14, o);
+    drawBar(ctx, 16, h - barH + 8, w - 32, barH - 14, spec, placed);
     return;
   }
   panelPlot(ctx, top, twoPartialLines(m), m.vz, symRange(m.vz), model.zl + "⊥", m.partialFit.coef, true, m.ux, model.xl + "⊥" + m.names);
   const hitsTop = hit2.splice(0, hit2.length);
   panelPlot(ctx, bot, twoSemiLines(m), model.z, padded(model.z, 0.1), model.zl, m.semiFit.coef, false, m.ux, model.xl + "⊥" + m.names);
   hit2.push(...hitsTop);
-  drawBar(ctx, 16, h - barH + 8, w - 32, barH - 14, m);
+  drawBar(ctx, 16, h - barH + 8, w - 32, barH - 14, spec, placed);
 }
 
 function roundRect(ctx, x, y, w, h, r) {
@@ -1366,7 +1405,7 @@ function drawTotalMark(ctx, x, y, span, boxW, text) {
   ctx.stroke();
 }
 
-function drawBar(ctx, x, y, w, h, spec) {
+function drawBar(ctx, x, y, w, h, spec, placed) {
   const r2y = spec ? spec.baseR2 : model.zy.r2;
   const delta = spec ? spec.delta : model.plane.r2 - r2y;
   const fullR2 = spec ? spec.fullR2 : model.plane.r2;
@@ -1408,30 +1447,22 @@ function drawBar(ctx, x, y, w, h, spec) {
   ctx.fillText(orangeText, dxLab, trackY + trackH / 2);
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
-  const p = spec ? spec.p : model.tests.full.p[1];
-  const greenName = ordered ? `零阶 r(${spec.first}, ${model.zl})²` : ("R² " + (spec ? spec.names : model.yl));
-  const orangeName = ordered ? "半偏 r² = ΔR²" : ("ΔR² " + model.xl);
-  const lines = [
-    { swatch: COL.teal, text: greenName },
-    { swatch: COL.orange, text: orangeName },
-  ];
-  if (ordered) lines.push({ text: spec.zeroEq }, { text: spec.deltaEq });
-  lines.push({ text: `${fp(p)}，${judged(p)}`, color: pColor(p) });
-  let size = w < 560 ? 16 : 18;
-  const room = h - (trackH + 14);
-  while (size > 14 && lines.length * (size + 6) > room) size -= 1;
-  ctx.font = `600 ${size}px ${FONT}`;
+  const bits = placed || placeBits(ctx, legendBits(spec), w);
+  ctx.font = `600 ${bits.size}px ${FONT}`;
   let ly = trackY + trackH + 8;
-  for (const line of lines) {
+  for (const row of bits.rows) {
     let tx = x;
-    if (line.swatch) {
-      ctx.fillStyle = line.swatch;
-      ctx.fillRect(x, ly + 2, 16, 16);
-      tx = x + 22;
+    for (const bit of row) {
+      if (bit.swatch) {
+        ctx.fillStyle = bit.swatch;
+        ctx.fillRect(tx, ly + 2, 14, 14);
+        tx += 20;
+      }
+      ctx.fillStyle = bit.color || COL.ink;
+      ctx.fillText(bit.text, tx, ly);
+      tx += ctx.measureText(bit.text).width + bits.gap;
     }
-    ctx.fillStyle = line.color || COL.ink;
-    ctx.fillText(line.text, tx, ly);
-    ly += size + 6;
+    ly += bits.size + 8;
   }
 }
 
