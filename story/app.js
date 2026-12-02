@@ -14,9 +14,9 @@ const COL = {
   slices: ["#117888", "#a23d32", "#6c4696"],
 };
 const RESID = {
-  mass: "#3b94c4",
-  massWidth: 2,
-  massAlpha: 0.58,
+  mass: "#1577b8",
+  massWidth: 3,
+  massAlpha: 0.9,
   markWidth: 4,
   teal: "#149e94",
   purple: "#7d56b3",
@@ -717,9 +717,10 @@ function drawScene(canvas, scene) {
     ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
   }
   if (scene.stems && scene.fit) {
-    ctx.lineWidth = 1.3;
+    ctx.lineCap = "round";
+    ctx.lineWidth = RESID.massWidth;
     ctx.strokeStyle = RESID.mass;
-    ctx.globalAlpha = 0.4;
+    ctx.globalAlpha = RESID.massAlpha;
     for (const p of scene.pts) {
       const z0 = scene.fit.coef[0] + scene.fit.coef[1] * p[0] + scene.fit.coef[2] * p[1];
       const a = P(p[0], p[1], p[2]), b = P(p[0], p[1], z0);
@@ -843,9 +844,10 @@ function draw3d() {
       if (face === "yz") sx = x + (model.rx[0] - x) * t;
       const a = P(x, y, z), b = P(sx, sy, sz);
       const hot = i === model.hi;
-      ctx.globalAlpha = hot ? 0.95 : 0.13 * t;
-      ctx.strokeStyle = hot ? COL.orange : COL.teal;
-      ctx.lineWidth = hot ? 2.4 : 1;
+      ctx.lineCap = "round";
+      ctx.globalAlpha = (hot ? 1 : RESID.massAlpha) * t;
+      ctx.strokeStyle = hot ? COL.orange : RESID.mass;
+      ctx.lineWidth = hot ? RESID.markWidth : RESID.massWidth;
       ctx.beginPath();
       ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
       if (hot) {
