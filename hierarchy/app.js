@@ -1,9 +1,8 @@
 "use strict";
 
-const VARS = [
-  ["screen_time", "手机"],
-  ["exercise", "锻炼"],
-  ["psqi", "睡眠"],
+const SETS = [
+  ["phone", "手机", "screen_time"],
+  ["exercise", "锻炼", "exercise"],
 ];
 const FONT = '"Noto Serif SC","Songti SC","SimSun","WenQuanYi Micro Hei",serif';
 const $ = (id) => document.getElementById(id);
@@ -47,38 +46,43 @@ function squareAt(r, d, targetText) {
   return { ok: false, rText: fnum(r, 3) };
 }
 
-let lastKey = "screen_time";
+let setKey = "phone";
+let twoIv = false;
 
-function modelFor(key) {
+function modelFor() {
+  const set = SETS.find((s) => s[0] === setKey);
   const y = CLASS.depression;
-  const added = VARS.find((v) => v[0] === key);
-  const base = VARS.filter((v) => v[0] !== key);
-  const baseCols = base.map((v) => CLASS[v[0]]);
-  const m1 = Stats.ols(baseCols, y);
-  const m2 = Stats.ols(baseCols.concat([CLASS[added[0]]]), y);
-  const sr = Stats.semiPartialCorr(CLASS[added[0]], y, baseCols);
-  const pc = Stats.partialCorr(CLASS[added[0]], y, baseCols);
+  const x = CLASS[set[2]];
+  const sleep = CLASS.psqi;
+  const extra = setKey === "phone"
+    ? { name: "锻炼", data: CLASS.exercise }
+    : { name: "手机", data: CLASS.screen_time };
+  const controls = twoIv ? [sleep, extra.data] : [sleep];
+  const m1 = Stats.ols(controls, y);
+  const m2 = Stats.ols(controls.concat([x]), y);
+  const sr = Stats.semiPartialCorr(x, y, controls);
+  const pc = Stats.partialCorr(x, y, controls);
   const money = splitMoney(m1.r2, m2.r2);
   const sq = squareAt(sr, money.d, money.deltaText);
-  const coef = m2.coef[base.length + 1];
-  const rx = Stats.ols(baseCols, CLASS[added[0]]).resid;
-  const df1 = 1;
+  const coef = m2.coef[controls.length + 1];
+  const rx = Stats.ols(controls, x).resid;
   const df2 = m2.df_resid;
   const delta = m2.r2 - m1.r2;
-  const F = (delta / df1) / ((1 - m2.r2) / df2);
+  const F = (delta / 1) / ((1 - m2.r2) / df2);
   return {
-    added: added[1],
-    base: base.map((v) => v[1]).join("+"),
+    added: set[1],
+    base: twoIv ? "睡眠+" + extra.name : "睡眠",
+    count: twoIv ? "两个自变量" : "一个自变量",
     m1, m2, sr, pc, money, sq, coef, rx, y, F, df2,
-    p: m2.p[base.length + 1],
+    p: m2.p[controls.length + 1],
   };
 }
 
 function render() {
-  const m = modelFor(lastKey);
+  const m = modelFor();
   const ctrl = `${m.added}⊥${m.base}`;
-  $("step1").innerHTML = `第一步　${m.base}　　<b>R² = ${m.money.baseText}</b>`;
-  $("step2").innerHTML = `第二步　加入${m.added}　　<b>R² = ${m.money.fullText}</b>`;
+  $("step1").innerHTML = `${m.count}　${m.base}　　<b>R² = ${m.money.baseText}</b>`;
+  $("step2").innerHTML = `再加入${m.added}　　<b>R² = ${m.money.fullText}</b>`;
   const scale = Math.max(0.55, m.m2.r2 + 0.08);
   const baseW = Math.max(0, m.m1.r2 / scale * 100);
   const addW = Math.max(0, (m.m2.r2 - m.m1.r2) / scale * 100);
@@ -98,8 +102,11 @@ function render() {
   $("judge").className = "judge " + (m.p < 0.05 ? "sig" : "ns");
   const b = (m.coef < 0 ? "−" : "") + Math.abs(m.coef).toFixed(3);
   $("same").textContent = `偏相关 r(${m.pc.df}) = ${fnum(m.pc.r, 3)}，b = ${b}，同一个 p`;
-  document.querySelectorAll("#which button").forEach((btn) => {
-    btn.classList.toggle("on", btn.dataset.key === lastKey);
+  document.querySelectorAll("#which button[data-key]").forEach((btn) => {
+    btn.classList.toggle("on", btn.dataset.key === setKey);
+  });
+  document.querySelectorAll("#which button[data-iv]").forEach((btn) => {
+    btn.classList.toggle("on", (btn.dataset.iv === "2") === twoIv);
   });
   drawScatter(m, ctrl);
 }
@@ -162,14 +169,23 @@ function drawScatter(m, ctrl) {
 }
 
 const params = new URLSearchParams(location.search);
-if (VARS.some((v) => v[0] === params.get("last"))) lastKey = params.get("last");
+if (SETS.some((s) => s[0] === params.get("data"))) setKey = params.get("data");
+if (params.get("iv") === "2") twoIv = true;
 
-VARS.forEach(([key, name]) => {
+SETS.forEach(([key, name]) => {
   const b = document.createElement("button");
   b.type = "button";
   b.dataset.key = key;
-  b.textContent = name + "最后加入";
-  b.onclick = () => { lastKey = key; render(); };
+  b.textContent = name;
+  b.onclick = () => { setKey = key; render(); };
+  $("which").appendChild(b);
+});
+[["1", "一个自变量"], ["2", "两个自变量"]].forEach(([iv, name]) => {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.dataset.iv = iv;
+  b.textContent = name;
+  b.onclick = () => { twoIv = iv === "2"; render(); };
   $("which").appendChild(b);
 });
 
