@@ -35,14 +35,38 @@
       border-bottom: 1px solid var(--line);
       backdrop-filter: blur(12px);
     }
-    header h1 {
+    .bar {
       max-width: 72rem;
       margin: 0 auto;
       padding: 1.1rem 1.5rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+    header h1 {
+      margin: 0;
       font-size: 1.25rem;
       font-weight: 700;
       letter-spacing: -0.01em;
     }
+    #fullBtn {
+      font: inherit;
+      font-size: 1rem;
+      font-weight: 700;
+      padding: 0.35rem 0.95rem;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: #fff;
+      color: var(--ink);
+      cursor: pointer;
+    }
+    #fullBtn.on {
+      background: var(--blue);
+      border-color: var(--blue);
+      color: #fff;
+    }
+    #fullBtn[hidden] { display: none; }
     main {
       max-width: 22rem;
       margin: 0 auto;
@@ -80,7 +104,10 @@
 </head>
 <body>
   <header>
-    <h1>心理统计课堂互动</h1>
+    <div class="bar">
+      <h1>心理统计课堂互动</h1>
+      <button id="fullBtn" type="button">全屏</button>
+    </div>
   </header>
   <main>
     <ul>
@@ -90,5 +117,27 @@
       <li><a href="story/index.html">三维里的回归</a></li>
     </ul>
   </main>
+  <script>
+    const fullBtn = document.getElementById("fullBtn");
+    const fullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+    const syncFullscreen = () => {
+      const on = !!fullscreenElement();
+      fullBtn.classList.toggle("on", on);
+      fullBtn.textContent = on ? "退出" : "全屏";
+    };
+    fullBtn.addEventListener("click", () => {
+      if (fullscreenElement()) {
+        const exit = document.exitFullscreen || document.webkitExitFullscreen;
+        if (exit) exit.call(document);
+        return;
+      }
+      const el = document.documentElement;
+      const req = el.requestFullscreen || el.webkitRequestFullscreen;
+      if (req) Promise.resolve(req.call(el)).catch(() => {});
+    });
+    document.addEventListener("fullscreenchange", syncFullscreen);
+    document.addEventListener("webkitfullscreenchange", syncFullscreen);
+    if (!(document.fullscreenEnabled || document.webkitFullscreenEnabled)) fullBtn.hidden = true;
+  </script>
 </body>
 </html>
