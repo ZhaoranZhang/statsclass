@@ -41,6 +41,7 @@ const STEPS = [
   ["peel", "剔除"],
   ["partial", "偏相关"],
   ["semi", "半偏"],
+  ["hier", "分层"],
 ];
 
 const $ = (id) => document.getElementById(id);
@@ -285,14 +286,14 @@ function applyStep(id, keepCamera) {
   if (id === "slice") Object.assign(goal, base, FLAT.xz, { plane: 1, slices: 1, panel: 1 });
   if (id === "peel") Object.assign(goal, base, { peel: 1, panel: 1 });
   if (id === "partial") Object.assign(goal, base, { plane: 0.45, slices: 0.85, partial: 1, panel: 1 });
-  if (id === "semi") Object.assign(goal, base, { plane: 0.4, slices: 0.7, partial: 1, semi: 1, panel: 1 });
+  if (id === "semi" || id === "hier") Object.assign(goal, base, { plane: 0.4, slices: 0.7, partial: 1, semi: 1, panel: 1 });
   if (keepCamera) {
     goal.elev = view.elev;
     goal.azim = view.azim;
     goal.spin = 0;
   }
   $("faces").hidden = !(id === "project" || id === "corr");
-  $("totalToggle").hidden = id !== "semi";
+  $("totalToggle").hidden = id !== "semi" && id !== "hier";
   $("main").classList.toggle("show2", goal.panel > 0);
   document.querySelectorAll("#steps button").forEach((b) => b.classList.toggle("on", b.dataset.step === id));
   document.querySelectorAll("#faces button").forEach((b) => b.classList.toggle("on", b.dataset.face === face));
@@ -345,7 +346,7 @@ function refreshOrderButton() {
   two.hidden = kind === "geom";
   two.textContent = "两个自变量";
   two.classList.toggle("on", twoIv);
-  $("totalToggle").hidden = step !== "semi";
+  $("totalToggle").hidden = step !== "semi" && step !== "hier";
   const total = $("totalBtn");
   total.textContent = showTotal ? "取消" : "一共解释了多少";
   total.classList.toggle("on", showTotal);
@@ -899,6 +900,8 @@ function entryOrder() {
     deltaEq: addsUp
       ? `ΔR²${added} = ${money.fullText} − ${money.baseText} = ${money.deltaText}`
       : `ΔR²${added} = ${money.deltaText}`,
+    baseName: first,
+    df: full.df_resid,
     totalText: totalSentence(fullR2, `${model.xl}和${model.yl}`),
     baseR2, delta, fullR2,
   };
@@ -937,20 +940,44 @@ function twoModel() {
   const vz = Stats.ols(controls, model.z).resid;
   const full = Stats.ols(controls.concat([model.x]), model.z);
   const base = Stats.ols(controls, model.z);
+  const delta = full.r2 - base.r2;
+  const money = { baseText: d3(base.r2), fullText: d3(full.r2), deltaText: d3(delta) };
+  const addsUp = d3(Number(full.r2.toFixed(3)) - Number(base.r2.toFixed(3))) === money.deltaText;
+  const sr = Stats.semiPartialCorr(model.x, model.z, controls);
   return {
     names: model.yl + "+" + extra.name,
+    added: model.xl,
+    baseName: model.yl + "+" + extra.name,
     ux, vz,
     partial: Stats.partialCorr(model.x, model.z, controls),
-    sr: Stats.semiPartialCorr(model.x, model.z, controls),
+    sr,
+    semiSq: { ok: d3(Number(Number(sr).toFixed(3)) ** 2) === money.deltaText, rText: d3(sr) },
     b: full.coef[3],
     p: full.p[3],
     baseR2: base.r2,
-    delta: full.r2 - base.r2,
+    delta,
     fullR2: full.r2,
+    money,
+    df: full.df_resid,
+    deltaEq: addsUp
+      ? `ΔR²${model.xl} = ${money.fullText} − ${money.baseText} = ${money.deltaText}`
+      : `ΔR²${model.xl} = ${money.deltaText}`,
     partialFit: ols(vz, [ux]),
     semiFit: ols(model.z, [ux]),
     totalText: totalSentence(full.r2, `${model.xl}、${model.yl}和${extra.name}`),
   };
+}
+function hierLines(spec) {
+  const semi = spec.zeroEq ? orderSemiLines(spec) : twoSemiLines(spec);
+  const F = spec.delta / ((1 - spec.fullR2) / spec.df);
+  return [
+    { text: `第 1 步　先进入${spec.baseName}　R² = ${spec.money.baseText}`, color: COL.ink },
+    { text: `第 2 步　再加入${spec.added}　R² = ${spec.money.fullText}`, color: COL.ink },
+    { text: spec.deltaEq, color: COL.ink },
+    semi[0],
+    semi[1],
+    { text: `F(1, ${spec.df}) = ${Math.abs(F).toFixed(3)}，${fp(spec.p)}，${judged(spec.p)}`, color: pColor(spec.p) },
+  ];
 }
 function twoPartialLines(m) {
   const sq = shownSquare(m.partial.r);
@@ -1367,6 +1394,22 @@ function drawSemi(ctx, w, h) {
   drawBar(ctx, 16, h - barH + 8, w - 32, barH - 14, spec, placed);
 }
 
+function drawHier(ctx, w, h) {
+  const m = twoIv ? twoModel() : null;
+  const spec = m || entryOrder();
+  const placed = placeBits(ctx, legendBits(spec), w - 32);
+  const head = showTotal && spec.totalText ? 46 : 0;
+  const barH = 12 + head + 40 + placed.rows.length * (placed.size + 8) + 8;
+  const plot = { x: 0, y: 0, w, h: Math.max(120, h - barH - 8) };
+  if (!m) {
+    const xlab = `${spec.added}⊥${spec.control}`;
+    panelPlot(ctx, plot, hierLines(spec), model.z, padded(model.z, 0.1), model.zl, spec.semiFit.coef, false, spec.u, xlab);
+  } else {
+    panelPlot(ctx, plot, hierLines(spec), model.z, padded(model.z, 0.1), model.zl, spec.semiFit.coef, false, spec.ux, `${spec.added}⊥${spec.names}`);
+  }
+  drawBar(ctx, 16, h - barH + 8, w - 32, barH - 14, spec, placed);
+}
+
 function roundRect(ctx, x, y, w, h, r) {
   const rr = Math.min(r, w / 2, h / 2);
   ctx.beginPath();
@@ -1480,6 +1523,7 @@ function draw2d() {
   else if (step === "peel") drawPeel(ctx, box.w, box.h);
   else if (step === "partial") drawPartial(ctx, box.w, box.h);
   else if (step === "semi") drawSemi(ctx, box.w, box.h);
+  else if (step === "hier") drawHier(ctx, box.w, box.h);
 }
 
 let last = performance.now();
