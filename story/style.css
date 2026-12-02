@@ -70,6 +70,7 @@ main.show2 {
 main.show2 #stage3,
 main.show2 #stage2 { width: auto; height: 100%; }
 main.show2 #stage2 { border-left-width: 1px; }
+main.show2.even { grid-template-columns: 1fr 1fr; }
 #faces { padding: 10px 12px 0; }
 #faces[hidden], #totalToggle[hidden] { display: none; }
 #totalToggle {

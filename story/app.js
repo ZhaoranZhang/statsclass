@@ -42,6 +42,7 @@ const STEPS = [
   ["partial", "偏相关"],
   ["semi", "半偏"],
   ["hier", "分层"],
+  ["vif", "共线"],
 ];
 
 const $ = (id) => document.getElementById(id);
@@ -189,6 +190,134 @@ function mean(arr) {
   for (const v of arr) s += v;
   return s / arr.length;
 }
+function mul3(a, s) { return [a[0] * s, a[1] * s, a[2] * s]; }
+function add3(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
+function dot3(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+function cross3(a, b) {
+  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+}
+function unit3(a) {
+  const L = Math.hypot(a[0], a[1], a[2]) || 1;
+  return [a[0] / L, a[1] / L, a[2] / L];
+}
+function rngSeed(seed) {
+  let s = seed >>> 0;
+  return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+}
+function gaussOf(rand) {
+  const u = Math.max(1e-9, rand()), v = rand();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+function axisOf(pts) {
+  const n = pts.length;
+  const c = [0, 0, 0];
+  for (const p of pts) { c[0] += p[0]; c[1] += p[1]; c[2] += p[2]; }
+  c[0] /= n; c[1] /= n; c[2] /= n;
+  const C = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (const p of pts) {
+    const d = [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
+    for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) C[a][b] += d[a] * d[b];
+  }
+  let v = [1, 1, 1];
+  for (let k = 0; k < 40; k++) {
+    v = unit3([
+      C[0][0] * v[0] + C[0][1] * v[1] + C[0][2] * v[2],
+      C[1][0] * v[0] + C[1][1] * v[1] + C[1][2] * v[2],
+      C[2][0] * v[0] + C[2][1] * v[1] + C[2][2] * v[2],
+    ]);
+  }
+  return { c, u: v };
+}
+function spanOf(vals, extra = []) {
+  let lo = Infinity, hi = -Infinity;
+  for (const v of vals) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  for (const v of extra) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  const pad = (hi - lo) * 0.08 || 0.4;
+  return [lo - pad, hi + pad];
+}
+function vifOf(x, y) {
+  const r = corr(x, y);
+  return 1 / (1 - r * r);
+}
+function vifText(v) {
+  return (v < 10 ? v.toFixed(2) : v.toFixed(1)).replace(/^0/, "");
+}
+function sheetRect(origin, u, n, lenU, lenV) {
+  const v = unit3(cross3(u, n));
+  return { origin, u, v, lenU, lenV };
+}
+function buildVif() {
+  const n = 90;
+  const flatPts = [];
+  const rf = rngSeed(7);
+  for (let i = 0; i < n; i++) {
+    const x = gaussOf(rf) * 1.15, y = gaussOf(rf) * 1.15;
+    flatPts.push([x, y, 0.3 + 0.85 * x + 0.65 * y + gaussOf(rf) * 0.16]);
+  }
+  const rodPts = [];
+  const rr = rngSeed(21);
+  for (let i = 0; i < n; i++) {
+    const t = gaussOf(rr) * 1.5;
+    rodPts.push([
+      t + gaussOf(rr) * 0.26,
+      0.1 + 0.92 * t + gaussOf(rr) * 0.26,
+      -0.2 + 0.5 * t + gaussOf(rr) * 0.1,
+    ]);
+  }
+  const flatFit = ols(flatPts.map((p) => p[2]), [flatPts.map((p) => p[0]), flatPts.map((p) => p[1])]);
+  const rodFit = ols(rodPts.map((p) => p[2]), [rodPts.map((p) => p[0]), rodPts.map((p) => p[1])]);
+  const rodAxis = axisOf(rodPts);
+  let n1 = unit3([-rodFit.coef[1], -rodFit.coef[2], 1]);
+  n1 = unit3(add3(n1, mul3(rodAxis.u, -dot3(n1, rodAxis.u))));
+  const side = unit3(cross3(rodAxis.u, n1));
+  const tilt = 68 * Math.PI / 180;
+  const n2 = unit3(add3(mul3(n1, Math.cos(tilt)), mul3(side, Math.sin(tilt))));
+  let reach = 0;
+  for (const p of rodPts) reach = Math.max(reach, Math.abs(dot3(add3(p, mul3(rodAxis.c, -1)), rodAxis.u)));
+  const lenU = reach * 1.08, lenV = reach * 0.7;
+  const sheets = [sheetRect(rodAxis.c, rodAxis.u, n1, lenU, lenV), sheetRect(rodAxis.c, rodAxis.u, n2, lenU, lenV)];
+  const corners = [];
+  for (const s of sheets) {
+    for (const su of [-1, 1]) for (const sv of [-1, 1]) {
+      corners.push(add3(s.origin, add3(mul3(s.u, su * s.lenU), mul3(s.v, sv * s.lenV))));
+    }
+  }
+  const flatV = vifOf(flatPts.map((p) => p[0]), flatPts.map((p) => p[1]));
+  const rodV = vifOf(rodPts.map((p) => p[0]), rodPts.map((p) => p[1]));
+  const pack = (pts, extra) => ({
+    pts,
+    rx: spanOf(pts.map((p) => p[0]), extra.map((p) => p[0])),
+    ry: spanOf(pts.map((p) => p[1]), extra.map((p) => p[1])),
+    rz: spanOf(pts.map((p) => p[2]), extra.map((p) => p[2])),
+  });
+  return {
+    flat: {
+      ...pack(flatPts, flatPts),
+      fit: flatFit,
+      sheets: [],
+      lines: [
+        { text: "平摊在拟合平面上", color: COL.ink },
+        { text: `VIF = ${vifText(flatV)}`, color: COL.teal },
+        { text: "x 和 y 各走各的，平面定得住", color: COL.ink },
+      ],
+    },
+    rod: {
+      ...pack(rodPts, corners),
+      fit: null,
+      sheets: [
+        { ...sheets[0], rgb: [130, 189, 208], alpha: 0.42 },
+        { ...sheets[1], rgb: [199, 84, 33], alpha: 0.34 },
+      ],
+      spine: [add3(rodAxis.c, mul3(rodAxis.u, -lenU * 0.92)), add3(rodAxis.c, mul3(rodAxis.u, lenU * 0.92))],
+      lines: [
+        { text: "收成空间里的一根棒子", color: COL.ink },
+        { text: `VIF = ${vifText(rodV)}`, color: COL.orange },
+        { text: "两张平面相交在这根棒子上", color: COL.ink },
+      ],
+    },
+  };
+}
+const VIF = buildVif();
 
 function build(kind) {
   let x, y, z, xl, yl, zl, slices, hi;
@@ -287,6 +416,7 @@ function applyStep(id, keepCamera) {
   if (id === "peel") Object.assign(goal, base, { peel: 1, panel: 1 });
   if (id === "partial") Object.assign(goal, base, { plane: 0.45, slices: 0.85, partial: 1, panel: 1 });
   if (id === "semi" || id === "hier") Object.assign(goal, base, { plane: 0.4, slices: 0.7, partial: 1, semi: 1, panel: 1 });
+  if (id === "vif") Object.assign(goal, base, { spin: 1, panel: 1, elev: -150, azim: 36 });
   if (keepCamera) {
     goal.elev = view.elev;
     goal.azim = view.azim;
@@ -295,6 +425,7 @@ function applyStep(id, keepCamera) {
   $("faces").hidden = !(id === "project" || id === "corr");
   $("totalToggle").hidden = id !== "semi" && id !== "hier";
   $("main").classList.toggle("show2", goal.panel > 0);
+  $("main").classList.toggle("even", id === "vif");
   document.querySelectorAll("#steps button").forEach((b) => b.classList.toggle("on", b.dataset.step === id));
   document.querySelectorAll("#faces button").forEach((b) => b.classList.toggle("on", b.dataset.face === face));
 }
@@ -392,7 +523,29 @@ c3.addEventListener("wheel", (e) => {
   view.zoom = clamp(view.zoom * (e.deltaY > 0 ? 0.92 : 1.08), 0.65, 2.4);
 }, { passive: false });
 c3.addEventListener("dblclick", () => { view.zoom = 1; applyStep(step); });
-c2.addEventListener("pointerdown", (e) => pick2(localPoint(e, c2)));
+c2.addEventListener("pointerdown", (e) => {
+  if (step !== "vif") { pick2(localPoint(e, c2)); return; }
+  dragging = true; moved = 0;
+  lastX = e.clientX; lastY = e.clientY;
+  goal.spin = 0;
+  c2.setPointerCapture(e.pointerId);
+});
+c2.addEventListener("pointermove", (e) => {
+  if (step !== "vif" || !dragging) return;
+  const dx = e.clientX - lastX, dy = e.clientY - lastY;
+  moved += Math.abs(dx) + Math.abs(dy);
+  lastX = e.clientX; lastY = e.clientY;
+  view.azim -= dx * 0.45;
+  view.elev = clamp(view.elev - dy * 0.35, -180, -20);
+  goal.azim = view.azim;
+  goal.elev = view.elev;
+});
+c2.addEventListener("pointerup", () => { if (step === "vif") dragging = false; });
+c2.addEventListener("wheel", (e) => {
+  if (step !== "vif") return;
+  e.preventDefault();
+  view.zoom = clamp(view.zoom * (e.deltaY > 0 ? 0.92 : 1.08), 0.65, 2.4);
+}, { passive: false });
 
 function pick3(p) {
   let best = -1, bd = 24;
@@ -467,7 +620,110 @@ function fit(canvas) {
   return { w: r.width, h: r.height, dpr };
 }
 
+function drawScene(canvas, scene) {
+  const box = fit(canvas);
+  if (box.w < 24) return;
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(box.dpr, 0, 0, box.dpr, 0, 0);
+  const w = box.w, h = box.h;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = "#f8fafc";
+  ctx.fillRect(0, 0, w, h);
+  const capH = caption(ctx, 0, 0, w, scene.lines, 20, "#f8fafc");
+  const cx = w * 0.5;
+  const cy = capH * 0.28 + (h + capH) * 0.48;
+  const scale = Math.min(w * 0.96, Math.max(80, h - capH)) * 0.34 * view.zoom;
+  const Nx = (v) => (v - scene.rx[0]) / (scene.rx[1] - scene.rx[0]) * 2 - 1;
+  const Ny = (v) => (v - scene.ry[0]) / (scene.ry[1] - scene.ry[0]) * 2 - 1;
+  const Nz = (v) => (v - scene.rz[0]) / (scene.rz[1] - scene.rz[0]) * 2 - 1;
+  function W(nx, ny, nz) {
+    const p = project(nx, ny, nz, now.elev, now.azim);
+    return { x: cx + p.sx * scale, y: cy - p.sy * scale, z: p.depth };
+  }
+  const P = (x, y, z) => W(Nx(x), Ny(y), Nz(z));
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.strokeStyle = "#e8eef3";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  const C = {};
+  for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) C[`${x},${y},${z}`] = W(x, y, z);
+  const seg = (a, b) => { ctx.moveTo(C[a].x, C[a].y); ctx.lineTo(C[b].x, C[b].y); };
+  for (const x of [-1, 1]) for (const y of [-1, 1]) seg(`${x},${y},-1`, `${x},${y},1`);
+  for (const x of [-1, 1]) for (const z of [-1, 1]) seg(`${x},-1,${z}`, `${x},1,${z}`);
+  for (const y of [-1, 1]) for (const z of [-1, 1]) seg(`-1,${y},${z}`, `1,${y},${z}`);
+  ctx.stroke();
+  function axis(name, color, lo, hi, map) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.4;
+    const a = map(lo), b = map(hi);
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1;
+    ctx.font = `600 26px ${FONT}`;
+    ctx.fillStyle = color;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(name, b.x + dx / L * 26, b.y + dy / L * 26);
+  }
+  axis("x", COL.blue, scene.rx[0], scene.rx[1], (v) => W(Nx(v), -1, -1));
+  axis("y", COL.teal, scene.ry[0], scene.ry[1], (v) => W(-1, Ny(v), -1));
+  axis("z", COL.purple, scene.rz[0], scene.rz[1], (v) => W(-1, -1, Nz(v)));
+  const quads = [];
+  if (scene.fit) {
+    const [x0, x1] = scene.rx, [y0, y1] = scene.ry, g = 8;
+    const zAt = (xv, yv) => scene.fit.coef[0] + scene.fit.coef[1] * xv + scene.fit.coef[2] * yv;
+    for (let i = 0; i < g; i++) for (let j = 0; j < g; j++) {
+      const xa = x0 + (x1 - x0) * i / g, xb = x0 + (x1 - x0) * (i + 1) / g;
+      const ya = y0 + (y1 - y0) * j / g, yb = y0 + (y1 - y0) * (j + 1) / g;
+      const pts = [[xa, ya], [xb, ya], [xb, yb], [xa, yb]].map(([xv, yv]) => P(xv, yv, zAt(xv, yv)));
+      quads.push({ pts, rgb: [130, 189, 208], alpha: 0.4, depth: (pts[0].z + pts[2].z) / 2 });
+    }
+  }
+  for (const s of scene.sheets || []) {
+    const g = 6;
+    for (let i = 0; i < g; i++) for (let j = 0; j < g; j++) {
+      const corner = (iu, iv) => {
+        const su = -1 + 2 * iu / g, sv = -1 + 2 * iv / g;
+        return add3(s.origin, add3(mul3(s.u, su * s.lenU), mul3(s.v, sv * s.lenV)));
+      };
+      const raw = [corner(i, j), corner(i + 1, j), corner(i + 1, j + 1), corner(i, j + 1)];
+      const pts = raw.map((p) => P(p[0], p[1], p[2]));
+      quads.push({ pts, rgb: s.rgb, alpha: s.alpha, depth: (pts[0].z + pts[2].z) / 2 });
+    }
+  }
+  quads.sort((a, b) => b.depth - a.depth);
+  for (const q of quads) {
+    const [r, g, b] = q.rgb;
+    ctx.beginPath();
+    q.pts.forEach((p, i) => { if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
+    ctx.closePath();
+    ctx.fillStyle = `rgba(${r},${g},${b},${q.alpha})`;
+    ctx.strokeStyle = `rgba(${r},${g},${b},0.45)`;
+    ctx.lineWidth = 0.6;
+    ctx.fill();
+    ctx.stroke();
+  }
+  if (scene.spine) {
+    const a = P(...scene.spine[0]), b = P(...scene.spine[1]);
+    ctx.strokeStyle = COL.ink;
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  }
+  const dots = scene.pts.map((p) => P(p[0], p[1], p[2])).sort((a, b) => b.z - a.z);
+  ctx.fillStyle = COL.blue;
+  for (const p of dots) {
+    ctx.globalAlpha = 0.82;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 6.2, 0, 7);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
 function draw3d() {
+  if (step === "vif") { drawScene(c3, VIF.flat); return; }
   const box = fit(c3);
   const ctx = c3.getContext("2d");
   ctx.setTransform(box.dpr, 0, 0, box.dpr, 0, 0);
@@ -1510,6 +1766,7 @@ function drawBar(ctx, x, y, w, h, spec, placed) {
 }
 
 function draw2d() {
+  if (step === "vif") { drawScene(c2, VIF.rod); return; }
   const box = fit(c2);
   if (box.w < 24) return;
   const ctx = c2.getContext("2d");
