@@ -89,6 +89,6 @@ canvas:active { cursor: grabbing; }
   h1 { flex: 1 1 auto; font-size: 17px; }
   #steps { flex: 1 1 100%; }
   button { font-size: 14px; padding: 5px 9px; }
-  main.show2 { grid-template-columns: 1fr; grid-template-rows: 42% 58%; }
+  main.show2 { grid-template-columns: 1fr; grid-template-rows: 32% 68%; }
   main.show2 #stage2 { border-left: 0; border-top: 1px solid var(--line); }
 }
