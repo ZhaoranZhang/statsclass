@@ -633,11 +633,21 @@ function drawScene(canvas, scene) {
   ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = "#f8fafc";
   ctx.fillRect(0, 0, w, h);
-  const capH = caption(ctx, 0, 0, w, scene.lines, 20, "#f8fafc");
-  const cx = w * 0.5;
-  const cy = capH + (h - capH) * 0.54;
-  const room = Math.min(w, Math.max(80, h - capH));
-  const scale = (room * 0.5 - 48) / 1.85 * view.zoom;
+  const placed = scene.lines ? planReadout(ctx, { x: 0, y: 0, w, h }, scene.lines, 20) : null;
+  let cx, cy, scale;
+  if (placed && placed.side) {
+    const p = placed.plot;
+    cx = p.x + p.w * 0.5;
+    cy = p.y + p.h * 0.54;
+    const room = Math.min(p.w, p.h);
+    scale = (room * 0.5 - 48) / 1.85 * view.zoom;
+  } else {
+    const capH = placed ? placed.block.h : 0;
+    cx = w * 0.5;
+    cy = capH + (h - capH) * 0.54;
+    const room = Math.min(w, Math.max(80, h - capH));
+    scale = (room * 0.5 - 48) / 1.85 * view.zoom;
+  }
   const Nx = (v) => (v - scene.rx[0]) / (scene.rx[1] - scene.rx[0]) * 2 - 1;
   const Ny = (v) => (v - scene.ry[0]) / (scene.ry[1] - scene.ry[0]) * 2 - 1;
   const Nz = (v) => (v - scene.rz[0]) / (scene.rz[1] - scene.rz[0]) * 2 - 1;
@@ -669,11 +679,13 @@ function drawScene(canvas, scene) {
     ctx.fillStyle = color;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(name, b.x + dx / L * 26, b.y + dy / L * 26);
+    const gap = Math.max(28, ctx.measureText(name).width * 0.55 + 10);
+    ctx.fillText(name, b.x + dx / L * gap, b.y + dy / L * gap);
   }
-  axis("x", COL.blue, scene.rx[0], scene.rx[1], (v) => W(Nx(v), -1, -1));
-  axis("y", COL.teal, scene.ry[0], scene.ry[1], (v) => W(-1, Ny(v), -1));
-  axis("z", COL.purple, scene.rz[0], scene.rz[1], (v) => W(-1, -1, Nz(v)));
+  const names = scene.labels || { x: "x", y: "y", z: "z" };
+  axis(names.x, COL.blue, scene.rx[0], scene.rx[1], (v) => W(Nx(v), -1, -1));
+  axis(names.y, COL.teal, scene.ry[0], scene.ry[1], (v) => W(-1, Ny(v), -1));
+  axis(names.z, COL.purple, scene.rz[0], scene.rz[1], (v) => W(-1, -1, Nz(v)));
   const quads = [];
   if (scene.fit) {
     const [x0, x1, y0, y1] = scene.grid || [scene.rx[0], scene.rx[1], scene.ry[0], scene.ry[1]], g = 8;
@@ -730,14 +742,16 @@ function drawScene(canvas, scene) {
     ctx.globalAlpha = 1;
   }
   const dots = scene.pts.map((p) => P(p[0], p[1], p[2])).sort((a, b) => b.z - a.z);
+  const dot = pointSize(Math.min(w, h), 780, 7.2);
   ctx.fillStyle = COL.blue;
   for (const p of dots) {
-    ctx.globalAlpha = 0.82;
+    ctx.globalAlpha = DOT_ALPHA;
     ctx.beginPath();
-    ctx.arc(p.x, p.y, 6.2, 0, 7);
+    ctx.arc(p.x, p.y, dot.r, 0, 7);
     ctx.fill();
   }
   ctx.globalAlpha = 1;
+  if (placed) paintReadout(ctx, placed, "#f8fafc");
 }
 
 function draw3d() {
@@ -752,9 +766,19 @@ function draw3d() {
   ctx.fillRect(0, 0, w, h);
   const paired = $("main").classList.contains("show2");
   const capLines = step === "plane" ? planeLines() : step === "slice" ? slice3dLines() : null;
-  const capH = capLines ? layoutCaption(ctx, capLines, w, 20).h : 0;
-  const cx = w * 0.48, cy = capH * 0.42 + h * 0.5;
-  const scale = Math.min(w, Math.max(120, h - capH * 0.35)) * (paired ? 0.2 : 0.26) * view.zoom;
+  const placed = capLines ? planReadout(ctx, { x: 0, y: 0, w, h }, capLines, 20) : null;
+  let cx, cy, scale;
+  if (placed && placed.side) {
+    const p = placed.plot;
+    cx = p.x + p.w * 0.5;
+    cy = p.y + p.h * 0.46;
+    scale = Math.min(p.w, p.h) * (paired ? 0.26 : 0.31) * view.zoom;
+  } else {
+    const capH = placed ? placed.block.h : 0;
+    cx = w * 0.48;
+    cy = capH * 0.42 + h * 0.5;
+    scale = Math.min(w, Math.max(120, h - capH * 0.35)) * (paired ? 0.2 : 0.26) * view.zoom;
+  }
   const N = {
     x: (v) => (v - model.rx[0]) / (model.rx[1] - model.rx[0]) * 2 - 1,
     y: (v) => (v - model.ry[0]) / (model.ry[1] - model.ry[0]) * 2 - 1,
@@ -797,8 +821,12 @@ function draw3d() {
     ctx.stroke();
     ctx.globalAlpha = 1;
     ctx.font = `600 28px ${FONT}`;
-    const lx = b.x + dx / L * 28, ly = b.y + dy / L * 28;
     const tw = ctx.measureText(axisName).width;
+    let lx = b.x + dx / L * 28, ly = b.y + dy / L * 28;
+    const padX = tw / 2 + 4, padY = 16;
+    const bounds = placed && placed.side ? placed.plot : { x: 0, y: 0, w, h };
+    lx = clamp(lx, bounds.x + padX, bounds.x + bounds.w - padX);
+    ly = clamp(ly, bounds.y + padY, bounds.y + bounds.h - padY);
     ctx.fillStyle = "rgba(248,250,252,0.9)";
     ctx.fillRect(lx - tw / 2 - 6, ly - 18, tw + 12, 36);
     ctx.fillStyle = color;
@@ -973,14 +1001,13 @@ function draw3d() {
     order.push({ i, p: P(model.x[i], model.y[i], model.z[i]) });
   }
   order.sort((a, b) => b.p.z - a.p.z);
-  const rad = model.n > 140 ? 6.2 : 7.4;
-  const fade = now.slices > 0.4 || now.plane > 0.4 ? 0.55 : 0.8;
+  const dot = pointSize(Math.min(w, h), 780, 7.2);
   for (const o of order) {
     screenPts.push({ i: o.i, x: o.p.x, y: o.p.y });
     ctx.beginPath();
     ctx.fillStyle = COL.blue;
-    ctx.globalAlpha = fade;
-    ctx.arc(o.p.x, o.p.y, rad, 0, 7);
+    ctx.globalAlpha = DOT_ALPHA;
+    ctx.arc(o.p.x, o.p.y, dot.r, 0, 7);
     ctx.fill();
   }
   ctx.globalAlpha = 1;
@@ -989,8 +1016,8 @@ function draw3d() {
   ctx.beginPath();
   ctx.fillStyle = COL.orange;
   ctx.strokeStyle = "#fff";
-  ctx.lineWidth = 2.5;
-  ctx.arc(hp.x, hp.y, 13, 0, 7);
+  ctx.lineWidth = dot.stroke;
+  ctx.arc(hp.x, hp.y, dot.hi, 0, 7);
   ctx.fill();
   ctx.stroke();
 
@@ -1003,7 +1030,101 @@ function draw3d() {
     ctx.fillText(label, hp.x + 12, hp.y - 10);
   }
 
-  if (capLines) caption(ctx, 0, 0, w, capLines, 20, "#f8fafc");
+  if (placed) paintReadout(ctx, placed, "#f8fafc");
+}
+
+function clauseParts(text) {
+  const parts = [];
+  let buf = "";
+  let depth = 0;
+  for (const ch of Array.from(text)) {
+    if (ch === "(" || ch === "（") depth++;
+    if ((ch === ")" || ch === "）") && depth) depth--;
+    buf += ch;
+    if (depth === 0 && "，,、；;+＋".includes(ch)) {
+      parts.push(buf);
+      buf = "";
+    }
+  }
+  if (buf) parts.push(buf);
+  return parts.filter((p) => p.length);
+}
+
+function wrapClauses(ctx, text, max) {
+  if (ctx.measureText(text).width <= max) return [text];
+  const parts = clauseParts(text);
+  const lines = [];
+  let buf = "";
+  const width = (s) => ctx.measureText(s).width;
+  for (const part of parts) {
+    const piece = part.replace(/^\s+/, "");
+    if (!buf) { buf = piece; continue; }
+    if (width(buf + piece) <= max) { buf += piece; continue; }
+    const prev = clauseParts(buf);
+    const glued = (prev.length ? prev[prev.length - 1] : "") + piece;
+    if (width(piece) < 88 && prev.length >= 2 && width(glued) <= max) {
+      prev.pop();
+      const head = prev.join("").replace(/^\s+/, "");
+      if (head && width(head) <= max) {
+        lines.push(head);
+        buf = glued.replace(/^\s+/, "");
+        continue;
+      }
+    }
+    lines.push(buf);
+    buf = piece;
+  }
+  if (buf) lines.push(buf);
+  const out = [];
+  for (const line of lines) {
+    if (width(line) <= max) out.push(...packTokens(ctx, line, max));
+    else out.push(...packTokens(ctx, line, max));
+  }
+  for (let i = 0; i < out.length - 1; i++) {
+    const m = out[i].match(/[+＋]\s*$/);
+    if (!m) continue;
+    const head = out[i].slice(0, -m[0].length).trimEnd();
+    const next = `${m[0].trim()} ${out[i + 1].replace(/^\s+/, "")}`;
+    if (head && width(head) <= max && width(next) <= max) {
+      out[i] = head;
+      out[i + 1] = next;
+    }
+  }
+  return out;
+}
+
+function packTokens(ctx, text, max) {
+  const chars = Array.from(text);
+  const tokens = [];
+  for (let i = 0; i < chars.length; i++) {
+    let j = i;
+    if ((chars[j] === "−" || chars[j] === "-") && j + 1 < chars.length && /[0-9.]/.test(chars[j + 1])) j++;
+    const start = j;
+    while (j < chars.length && /[0-9.]/.test(chars[j])) j++;
+    if (j > start && chars.slice(start, j).some((c) => /[0-9]/.test(c))) {
+      tokens.push(chars.slice(i, j).join(""));
+      i = j - 1;
+    } else tokens.push(chars[i]);
+  }
+  const lines = [];
+  let buf = "";
+  const width = (s) => ctx.measureText(s).width;
+  for (const tok of tokens) {
+    if (buf && width(buf + tok) > max) {
+      lines.push(buf.replace(/\s+$/, ""));
+      buf = tok.trim() ? tok : "";
+    } else buf += tok;
+  }
+  if (buf) lines.push(buf.replace(/\s+$/, ""));
+  if (lines.length >= 2 && /^\s*\p{Script=Han}{1,2}$/u.test(lines[lines.length - 1])) {
+    const prev = Array.from(lines[lines.length - 2]);
+    if (prev.length > 2 && /\p{Script=Han}/u.test(prev[prev.length - 1])) {
+      const moved = prev.pop();
+      lines[lines.length - 2] = prev.join("").replace(/\s+$/, "");
+      lines[lines.length - 1] = moved + lines[lines.length - 1].trim();
+    }
+  }
+  return lines.filter((s) => s.length);
 }
 
 function layoutCaption(ctx, lines, width, size) {
@@ -1011,40 +1132,76 @@ function layoutCaption(ctx, lines, width, size) {
   const max = Math.max(80, width - 28);
   const wrapped = [];
   for (const line of lines) {
-    let buf = "";
-    for (const ch of Array.from(line.text)) {
-      if (buf && ctx.measureText(buf + ch).width > max) {
-        wrapped.push({ text: buf, color: line.color });
-        buf = ch.trim() ? ch : "";
-      } else buf += ch;
-    }
-    if (buf) wrapped.push({ text: buf, color: line.color });
+    for (const text of wrapClauses(ctx, line.text, max)) wrapped.push({ text, color: line.color });
   }
   const lh = size + 8;
   return { wrapped, h: 12 + wrapped.length * lh + 8, lh, size };
 }
 
-function caption(ctx, x, y, w, lines, size, fill, maxH) {
-  let s = w < 520 ? Math.max(16, size - 2) : size;
-  let block = layoutCaption(ctx, lines, w, s);
-  while (maxH && block.h > maxH && s > 14) {
-    s -= 1;
-    block = layoutCaption(ctx, lines, w, s);
-  }
+function caption(ctx, x, y, w, lines, size, fill) {
+  const block = layoutCaption(ctx, lines, w, size);
   paintCaption(ctx, x, y, w, block, fill);
   return block.h;
 }
 
-function paintCaption(ctx, x, y, w, block, fill) {
+// Keep each sentence on its own line and keep the font size. When that block
+// would squeeze the figure, move the sentences beside it so the figure keeps
+// the height.
+function planReadout(ctx, area, lines, size) {
+  const top = layoutCaption(ctx, lines, area.w, size);
+  const below = Math.max(0, area.h - top.h);
+  const topFigure = Math.min(area.w, below);
+  const keepTop = topFigure >= 180 && top.h <= area.h * 0.4;
+  if (keepTop) {
+    return {
+      side: false,
+      block: top,
+      cap: { x: area.x, y: area.y, w: area.w },
+      plot: { x: area.x, y: area.y + top.h, w: area.w, h: Math.max(28, below) },
+    };
+  }
+  const captionFloor = Math.min(220, Math.max(150, area.w * 0.34));
+  const plotW = Math.max(150, Math.min(area.w - captionFloor, Math.max(area.h, Math.round(area.w * 0.48))));
+  const col = Math.max(120, area.w - plotW);
+  const block = layoutCaption(ctx, lines, col, size);
+  return {
+    side: true,
+    block,
+    cap: { x: area.x, y: area.y, w: col },
+    plot: { x: area.x + col, y: area.y, w: Math.max(28, area.w - col), h: area.h },
+  };
+}
+function paintReadout(ctx, placed, fill) {
+  if (placed.side) {
+    ctx.save();
+    ctx.fillStyle = fill || "#fff";
+    ctx.fillRect(placed.cap.x, placed.cap.y, placed.cap.w, placed.plot.h);
+    ctx.strokeStyle = "#e2e8f0";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(placed.cap.x + placed.cap.w - 0.5, placed.cap.y);
+    ctx.lineTo(placed.cap.x + placed.cap.w - 0.5, placed.cap.y + placed.plot.h);
+    ctx.stroke();
+    ctx.restore();
+    paintCaption(ctx, placed.cap.x, placed.cap.y, placed.cap.w, placed.block, fill, false);
+    return placed.plot;
+  }
+  paintCaption(ctx, placed.cap.x, placed.cap.y, placed.cap.w, placed.block, fill, true);
+  return placed.plot;
+}
+
+function paintCaption(ctx, x, y, w, block, fill, rule = true) {
   ctx.save();
   ctx.fillStyle = fill || "#fff";
   ctx.fillRect(x, y, w, block.h);
-  ctx.strokeStyle = "#e2e8f0";
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(x, y + block.h - 0.5);
-  ctx.lineTo(x + w, y + block.h - 0.5);
-  ctx.stroke();
+  if (rule) {
+    ctx.strokeStyle = "#e2e8f0";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, y + block.h - 0.5);
+    ctx.lineTo(x + w, y + block.h - 0.5);
+    ctx.stroke();
+  }
   ctx.font = `600 ${block.size}px ${FONT}`;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
@@ -1282,8 +1439,12 @@ function twoSemiLines(m) {
 }
 
 function plotArea(ctx, area, xr, yr, xlab, ylab, square = true) {
-  const short = area.h < 280;
-  const box = short ? { l: 78, r: 28, t: 14, b: 54 } : { l: 108, r: 64, t: 28, b: 78 };
+  const room = Math.min(area.w, area.h);
+  const box = room >= 340
+    ? { l: 108, r: 64, t: 28, b: 78, tick: 22, title: 28, ylab: 78, xlab: 42 }
+    : room >= 230
+      ? { l: 78, r: 28, t: 14, b: 54, tick: 18, title: 22, ylab: 52, xlab: 28 }
+      : { l: 64, r: 14, t: 8, b: 44, tick: 18, title: 22, ylab: 46, xlab: 24 };
   let pw = area.w - box.l - box.r;
   let ph = area.h - box.t - box.b;
   if (pw < 48) { box.l = 52; box.r = 12; pw = Math.max(24, area.w - box.l - box.r); }
@@ -1307,7 +1468,7 @@ function plotArea(ctx, area, xr, yr, xlab, ylab, square = true) {
   ctx.moveTo(X(xr[0]), Y(yr[0]));
   ctx.lineTo(X(xr[0]), Y(yr[1]));
   ctx.stroke();
-  ctx.font = `600 ${short ? 18 : 22}px ${FONT}`;
+  ctx.font = `600 ${box.tick}px ${FONT}`;
   ctx.fillStyle = COL.ink;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
@@ -1321,18 +1482,18 @@ function plotArea(ctx, area, xr, yr, xlab, ylab, square = true) {
     if (t < yr[0] + (yr[1] - yr[0]) * 0.05 || t > yr[1] - (yr[1] - yr[0]) * 0.05) continue;
     ctx.fillText(tickText(t), X(xr[0]) - 12, Y(t));
   }
-  ctx.font = `600 ${short ? 22 : 28}px ${FONT}`;
+  ctx.font = `600 ${box.title}px ${FONT}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
-  ctx.fillText(xlab, ox + pw / 2, oy + ph + (short ? 28 : 42));
+  ctx.fillText(xlab, ox + pw / 2, oy + ph + box.xlab);
   ctx.save();
-  ctx.translate(ox - (short ? 52 : 78), oy + ph / 2);
+  ctx.translate(ox - Math.min(box.ylab, box.l - 12), oy + ph / 2);
   ctx.rotate(-Math.PI / 2);
   ctx.textBaseline = "middle";
   ctx.fillText(ylab, 0, 0);
   ctx.restore();
   return {
-    X, Y,
+    X, Y, side: pw,
     m: {
       l: ox - area.x,
       t: oy - area.y,
@@ -1342,16 +1503,20 @@ function plotArea(ctx, area, xr, yr, xlab, ylab, square = true) {
   };
 }
 
-function dots(ctx, X, Y, xs, ys, color, scale = 1) {
-  const r = 6.5 * scale;
-  const hr = 12 * scale;
+const DOT_ALPHA = 0.75;
+function pointSize(span, fullSpan, fullR) {
+  const k = clamp(span / fullSpan, 0.4, 1);
+  return { r: fullR * k, hi: fullR * (12 / 6.5) * k, stroke: Math.max(1.15, 2.4 * k) };
+}
+function dots(ctx, X, Y, xs, ys, color, side) {
+  const { r, hi, stroke } = pointSize(side || 520, 520, 6.5);
   hit2.length = 0;
   ctx.fillStyle = color || COL.blue;
   for (let i = 0; i < xs.length; i++) {
     if (i === model.hi) continue;
     const x = X(xs[i]), y = Y(ys[i]);
     hit2.push({ i, x, y });
-    ctx.globalAlpha = 0.45;
+    ctx.globalAlpha = DOT_ALPHA;
     ctx.beginPath();
     ctx.arc(x, y, r, 0, 7);
     ctx.fill();
@@ -1362,8 +1527,8 @@ function dots(ctx, X, Y, xs, ys, color, scale = 1) {
   ctx.beginPath();
   ctx.fillStyle = COL.orange;
   ctx.strokeStyle = "#fff";
-  ctx.lineWidth = 2.4 * scale;
-  ctx.arc(x, y, hr, 0, 7);
+  ctx.lineWidth = stroke;
+  ctx.arc(x, y, hi, 0, 7);
   ctx.fill();
   ctx.stroke();
   return { x, y };
@@ -1412,8 +1577,9 @@ function facePair() {
 function drawFace(ctx, w, h) {
   const pair = facePair();
   const strip = step === "corr" ? 168 : 0;
-  const capH = caption(ctx, 0, 0, w, faceLines(), 22);
-  const area = { x: 0, y: capH, w, h: h - strip - capH };
+  const placed = planReadout(ctx, { x: 0, y: 0, w, h: h - strip }, faceLines(), 22);
+  paintReadout(ctx, placed, "#fff");
+  const area = placed.plot;
   const xr = padded(pair.a, 0.08), yr = padded(pair.b, 0.1);
   const sc = plotArea(ctx, area, xr, yr, pair.al, pair.bl);
   if (now.line > 0.05) {
@@ -1440,7 +1606,7 @@ function drawFace(ctx, w, h) {
     ctx.fillRect(Math.min(sc.X(pair.ma), sc.X(hx)), Math.min(sc.Y(pair.mb), sc.Y(hy)), Math.abs(sc.X(hx) - sc.X(pair.ma)), Math.abs(sc.Y(hy) - sc.Y(pair.mb)));
     ctx.restore();
   }
-  dots(ctx, sc.X, sc.Y, pair.a, pair.b);
+  dots(ctx, sc.X, sc.Y, pair.a, pair.b, undefined, sc.side);
   if (strip && now.bars > 0.02) drawProducts(ctx, pair, w, h, strip);
 }
 
@@ -1477,8 +1643,9 @@ function drawProducts(ctx, pair, w, h, strip) {
 }
 
 function drawSlice(ctx, w, h) {
-  const capH = caption(ctx, 0, 0, w, sliceLines(), 22);
-  const area = { x: 0, y: capH, w, h: h - capH };
+  const placed = planReadout(ctx, { x: 0, y: 0, w, h }, sliceLines(), 22);
+  paintReadout(ctx, placed, "#fff");
+  const area = placed.plot;
   const xr = padded(model.x, 0.14);
   const ys = model.z.slice();
   for (const yv of model.slices) {
@@ -1495,7 +1662,7 @@ function drawSlice(ctx, w, h) {
   });
   drawLine(ctx, sc, xr, model.zx.coef, COL.blue, 2.6, [7, 5]);
   ctx.restore();
-  dots(ctx, sc.X, sc.Y, model.x, model.z);
+  dots(ctx, sc.X, sc.Y, model.x, model.z, undefined, sc.side);
   model.slices.forEach((yv, k) => {
     const coef = [model.plane.coef[0] + model.plane.coef[2] * yv, model.plane.coef[1]];
     const xv = model.x1;
@@ -1522,8 +1689,9 @@ function hitSave() { holdHits = hit2.splice(0, hit2.length); }
 function hitMerge() { hit2.push(...holdHits); }
 
 function drawOnePeel(ctx, area, xs, ys, xl, yl, fit, color, lines) {
-  const capH = caption(ctx, area.x, area.y, area.w, lines, 20);
-  area = { x: area.x, y: area.y + capH, w: area.w, h: Math.max(48, area.h - capH) };
+  const placed = planReadout(ctx, area, lines, 20);
+  paintReadout(ctx, placed, "#fff");
+  area = placed.plot;
   const xr = padded(xs, 0.08), yr = padded(ys, 0.1);
   const sc = plotArea(ctx, area, xr, yr, xl, yl);
   clipPlot(ctx, area, sc);
@@ -1551,14 +1719,45 @@ function drawOnePeel(ctx, area, xs, ys, xl, yl, fit, color, lines) {
   ctx.lineTo(sc.X(xs[i]), sc.Y(y0));
   ctx.stroke();
   ctx.restore();
-  dots(ctx, sc.X, sc.Y, xs, ys);
+  dots(ctx, sc.X, sc.Y, xs, ys, undefined, sc.side);
   const resid = (y1 - fit.fitted[i]) * now.peel;
-  tag(ctx, sc.X(xs[i]) + 8, (sc.Y(y1) + sc.Y(y0)) / 2, yl + "⊥ = " + fnum(resid, 2), color);
+  const px = sc.X(xs[i]), py = sc.Y(y1);
+  const text = `${yl}⊥ = ${fnum(resid, 2)}`;
+  const spot = placeTag(ctx, area, sc, px, py, text);
+  if (spot) tag(ctx, spot.x, spot.y, text, color, spot.anchor);
+  else if (placed.side) tag(ctx, placed.cap.x + 14, Math.min(placed.cap.y + placed.block.h + 22, placed.cap.y + placed.plot.h - 16), text, color, "left");
+}
+
+function placeTag(ctx, area, sc, px, py, text) {
+  ctx.font = `600 24px ${FONT}`;
+  const tw = ctx.measureText(text).width;
+  const regions = [
+    [area.x + sc.m.l + 4, area.x + sc.m.l + sc.side - 4, area.y + sc.m.t + 8, area.y + sc.m.t + sc.side - 8],
+    [area.x + 6, area.x + area.w - 6, area.y + 16, area.y + area.h - 8],
+  ];
+  const tries = [
+    [px + 18, py - 36, "left"],
+    [px - 18, py - 36, "right"],
+    [px + 18, py + 32, "left"],
+    [px - 18, py + 32, "right"],
+  ];
+  for (const [boxL, boxR, boxT, boxB] of regions) {
+    for (const [x, y, anchor] of tries) {
+      const left = anchor === "right" ? x - tw : x;
+      const right = left + tw;
+      const top = y - 18;
+      const bot = y + 18;
+      const clear = right < px - 16 || left > px + 16 || bot < py - 16 || top > py + 16;
+      if (clear && left >= boxL && right <= boxR && top >= boxT && bot <= boxB) return { x, y, anchor };
+    }
+  }
+  return null;
 }
 
 function drawPartial(ctx, w, h) {
-  const capH = caption(ctx, 0, 0, w, partialLines(), 22);
-  const area = { x: 0, y: capH, w, h: h - capH };
+  const placed = planReadout(ctx, { x: 0, y: 0, w, h }, partialLines(), 22);
+  paintReadout(ctx, placed, "#fff");
+  const area = placed.plot;
   const xr = symRange(model.u), yr = symRange(model.v);
   const sc = plotArea(ctx, area, xr, yr, model.xl + "⊥", model.zl + "⊥");
   crossZero(ctx, sc, xr, yr);
@@ -1581,7 +1780,7 @@ function drawPartial(ctx, w, h) {
   ctx.stroke();
   ctx.setLineDash([]);
   ctx.restore();
-  dots(ctx, sc.X, sc.Y, model.u, model.v);
+  dots(ctx, sc.X, sc.Y, model.u, model.v, undefined, sc.side);
 }
 
 function crossZero(ctx, sc, xr, yr) {
@@ -1601,15 +1800,16 @@ function panelPlot(ctx, area, lines, ys, yr, ylab, coef, zeroCross, xs, xlab) {
   ctx.beginPath();
   ctx.rect(area.x, area.y, area.w, area.h);
   ctx.clip();
-  const capH = caption(ctx, area.x, area.y, area.w, lines, 20, "#fff", area.h * 0.48);
-  const plot = { x: area.x, y: area.y + capH, w: area.w, h: Math.max(28, area.h - capH) };
+  const placed = planReadout(ctx, area, lines, 20);
+  paintReadout(ctx, placed, "#fff");
+  const plot = placed.plot;
   const xr = symRange(xu);
   const sc = plotArea(ctx, plot, xr, yr, xlab || (model.xl + "⊥"), ylab);
   if (zeroCross) crossZero(ctx, sc, xr, yr);
   clipPlot(ctx, plot, sc);
   drawLine(ctx, sc, xr, coef, COL.ink, 3);
   ctx.restore();
-  dots(ctx, sc.X, sc.Y, xu, ys, undefined, 0.5);
+  dots(ctx, sc.X, sc.Y, xu, ys, undefined, sc.side);
   ctx.restore();
 }
 
@@ -1694,14 +1894,15 @@ function drawHier2d(canvas) {
     { text: `b = ${b3(reg.coef[1])}，${fp(reg.p[1])}，${judged(reg.p[1])}`, color: pColor(reg.p[1]) },
     { text: `R² = ${d3(reg.r2)}`, color: COL.ink },
   ];
-  const capH = caption(ctx, 0, 0, box.w, lines, 20, "#fff");
-  const area = { x: 0, y: capH, w: box.w, h: box.h - capH };
+  const placed = planReadout(ctx, { x: 0, y: 0, w: box.w, h: box.h }, lines, 20);
+  paintReadout(ctx, placed, "#fff");
+  const area = placed.plot;
   const xr = padded(hpair.xs, 0.1), yr = padded(model.z, 0.1);
   const sc = plotArea(ctx, area, xr, yr, hpair.name, model.zl);
   clipPlot(ctx, area, sc);
   drawLine(ctx, sc, xr, reg.coef, COL.ink, 3);
   ctx.restore();
-  dots(ctx, sc.X, sc.Y, hpair.xs, model.z);
+  dots(ctx, sc.X, sc.Y, hpair.xs, model.z, undefined, sc.side);
 }
 function drawHier3d(canvas) {
   const hpair = hierPair();
@@ -1719,6 +1920,7 @@ function drawHier3d(canvas) {
     fit: model.plane,
     stems: true,
     sheets: [],
+    labels: { x: model.xl, y: model.yl, z: model.zl },
     lines: [
       { text: `${model.zl} = ${eqSigned(m.coef[0], [[hpair.bFirst, hpair.name], [hpair.bAdd, hpair.added]])}`, color: COL.ink },
       { text: `b ${hpair.name} = ${b3(hpair.bFirst)}，${fp(hpair.pFirst)}，${judged(hpair.pFirst)}`, color: pColor(hpair.pFirst) },
