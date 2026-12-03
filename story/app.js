@@ -679,11 +679,13 @@ function drawScene(canvas, scene) {
     ctx.fillStyle = color;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(name, b.x + dx / L * 26, b.y + dy / L * 26);
+    const gap = Math.max(28, ctx.measureText(name).width * 0.55 + 10);
+    ctx.fillText(name, b.x + dx / L * gap, b.y + dy / L * gap);
   }
-  axis("x", COL.blue, scene.rx[0], scene.rx[1], (v) => W(Nx(v), -1, -1));
-  axis("y", COL.teal, scene.ry[0], scene.ry[1], (v) => W(-1, Ny(v), -1));
-  axis("z", COL.purple, scene.rz[0], scene.rz[1], (v) => W(-1, -1, Nz(v)));
+  const names = scene.labels || { x: "x", y: "y", z: "z" };
+  axis(names.x, COL.blue, scene.rx[0], scene.rx[1], (v) => W(Nx(v), -1, -1));
+  axis(names.y, COL.teal, scene.ry[0], scene.ry[1], (v) => W(-1, Ny(v), -1));
+  axis(names.z, COL.purple, scene.rz[0], scene.rz[1], (v) => W(-1, -1, Nz(v)));
   const quads = [];
   if (scene.fit) {
     const [x0, x1, y0, y1] = scene.grid || [scene.rx[0], scene.rx[1], scene.ry[0], scene.ry[1]], g = 8;
@@ -1918,6 +1920,7 @@ function drawHier3d(canvas) {
     fit: model.plane,
     stems: true,
     sheets: [],
+    labels: { x: model.xl, y: model.yl, z: model.zl },
     lines: [
       { text: `${model.zl} = ${eqSigned(m.coef[0], [[hpair.bFirst, hpair.name], [hpair.bAdd, hpair.added]])}`, color: COL.ink },
       { text: `b ${hpair.name} = ${b3(hpair.bFirst)}，${fp(hpair.pFirst)}，${judged(hpair.pFirst)}`, color: pColor(hpair.pFirst) },
